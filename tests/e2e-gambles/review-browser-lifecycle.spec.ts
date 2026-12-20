@@ -36,7 +36,9 @@ test("player requests review and an independent reviewer refunds actual stakes o
     expect((await reviewer.context.request.get(`${BASE}/api/reviews`)).status()).toBe(403);
     const tokens = reviewer.page.waitForResponse(r => new URL(r.url()).pathname === "/api/tokens");
     await reviewer.page.goto(`${BASE}/app/profile`);
-    expect((await (await tokens).json()).isReviewer).toBe(false);
+    const personalTokens = await tokens;
+    expect(personalTokens.headers()["cache-control"]).toContain("no-store");
+    expect((await personalTokens.json()).isReviewer).toBe(false);
     await expect(reviewer.page.locator('a[href="/reviews"]')).toHaveCount(0);
     await db.query('UPDATE "User" SET "isReviewer"=true WHERE id=$1', [reviewerId]);
     const title = `QA manual review ${run}`;
@@ -91,7 +93,9 @@ test("player requests review and an independent reviewer refunds actual stakes o
     expect((await creator.context.request.post(`${BASE}/api/reviews/${reviewId}/resolve`, { data: { resolution: "refund", notes: "A participant cannot act as independent reviewer." } })).status()).toBe(403);
     await reviewer.page.bringToFront();
     await reviewer.page.goto(`${BASE}/app/profile`);
+    const pending = reviewer.page.waitForResponse(r => new URL(r.url()).pathname === "/api/reviews");
     await reviewer.page.locator('a[href="/reviews"]').click();
+    expect((await pending).headers()["cache-control"]).toContain("no-store");
     await expect(reviewer.page).toHaveURL(`${BASE}/reviews`);
     const card = reviewer.page.getByTestId("review-card").filter({ hasText: title });
     await expect(card).toContainText(proof);

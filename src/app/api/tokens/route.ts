@@ -55,5 +55,5 @@ export async function GET() {
       sonnet: { id: 2, name: "Sonnet", priceUsd: 0.05, creditCost: TIER_MULTIPLIER[2], model: MODEL_TIERS.SONNET.model },
       opus:   { id: 3, name: "Opus",   priceUsd: 0.25, creditCost: TIER_MULTIPLIER[3], model: MODEL_TIERS.OPUS.model },
     },
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }

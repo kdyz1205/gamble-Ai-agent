@@ -65,5 +65,10 @@ test("installed entry opens real actions and retains the same URL across network
 test("an expired personal session never receives public quests as its own", async ({request}) => {
   expect((await request.get("/api/challenges?mine=true")).status()).toBe(401);
   expect((await request.get("/api/reviews")).status()).toBe(401);
-  expect((await request.get("/api/challenges?limit=1")).status()).toBe(200);
+  const publicList = await request.get("/api/challenges?limit=1");
+  expect(publicList.status()).toBe(200);
+  expect(publicList.headers()["cache-control"]).toContain("no-store");
+  for (const quest of (await publicList.json()).challenges) {
+    expect(quest.creator).not.toHaveProperty("credits");
+  }
 });

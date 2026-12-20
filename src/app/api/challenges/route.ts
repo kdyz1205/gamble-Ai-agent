@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     prisma.challenge.findMany({
       where,
       include: {
-        creator: { select: { id: true, username: true, image: true, credits: true } },
+        creator: { select: { id: true, username: true, image: true } },
         participants: {
           include: { user: { select: { id: true, username: true, image: true } } },
         },
@@ -45,7 +45,9 @@ export async function GET(req: NextRequest) {
     prisma.challenge.count({ where }),
   ]);
 
-  return Response.json({ challenges, total, limit, offset });
+  return Response.json({ challenges, total, limit, offset }, {
+    headers: { "Cache-Control": "private, no-store" },
+  });
 }
 
 export async function POST(req: NextRequest) {

@@ -83,6 +83,25 @@ test("App: two-player proof, guarded referee, consented deadline verdict, no cou
     await expect(invitation).toHaveURL(/\/app\/quest\?id=/);
     await invitation.close();
 
+    // A newer open invitation must stay listed behind a live, accepted match.
+    const newer = await createFree(creator.context, "New invitation " + tag);
+    const home = await creator.context.newPage();
+    const personal = home.waitForResponse(r => r.url().includes("/api/challenges?mine=true"));
+    await home.goto(base + "/app/today");
+    const list = await personal;
+    expect(list.status()).toBe(200);
+    expect(list.headers()["cache-control"]).toContain("no-store");
+    const rows = (await list.json()).challenges;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].creator).not.toHaveProperty("credits");
+    const next = home.locator(".ios-command-next");
+    await expect(next.getByTestId("ios-quest-card")).toHaveCount(2);
+    await expect(next.getByTestId("ios-quest-card").nth(1)).toHaveAttribute("href", new RegExp(newer));
+    await next.getByRole("link", { name: /Open Quest .* Check Proof/ }).click();
+    await expect(home).toHaveURL(base + "/app/quest?id=" + proofQuest);
+    await expect(home.getByRole("link", { name: "Submit your proof" })).toBeVisible();
+    await home.close();
+
     for (const [participant, note] of [[creator, "Creator wrote own observation"], [friend, "Friend wrote own observation"]] as const) {
       const page = await participant.context.newPage();
       await page.goto(base + "/app/quest?id=" + proofQuest);
