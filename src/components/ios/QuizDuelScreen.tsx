@@ -112,11 +112,25 @@ function QuizDuelSession({id}:{id?:string}){
     if(!topicWasChosen.current)setTopic(detectTopic(value));
     requestKey.current=null;
   };
+  const deadline=quiz?.status==="live"&&quiz.expiresAt?Date.parse(quiz.expiresAt):0;
+  const closed=quiz?.status==="completed"||quiz?.status==="cancelled";
   useEffect(()=>{
-    setNow(Date.now());
-    const tick=setInterval(()=>setNow(Date.now()),1000);
-    return()=>clearInterval(tick);
-  },[]);
+    if(!deadline)return;
+    let timer=0;
+    const tick=()=>{
+      window.clearTimeout(timer);
+      if(document.hidden)return;
+      const time=Date.now();
+      setNow(time);
+      if(time<deadline)timer=window.setTimeout(tick,Math.min(1000,deadline-time));
+    };
+    tick();
+    document.addEventListener("visibilitychange",tick);
+    return()=>{
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange",tick);
+    };
+  },[deadline]);
   useEffect(()=>{
     if(status!=="authenticated")return;
     let active=true;
@@ -136,7 +150,7 @@ function QuizDuelSession({id}:{id?:string}){
     return()=>{active=false;};
   },[status,runtimeRetry]);
   useEffect(()=>{
-    if(!id||status!=="authenticated"||!pilotEnabled)return;
+    if(!id||status!=="authenticated"||!pilotEnabled||closed)return;
     let active=true;
     let inFlight=false;
     let controller:AbortController|null=null;
@@ -168,7 +182,7 @@ function QuizDuelSession({id}:{id?:string}){
       active=false;controller?.abort();clearInterval(interval);
       document.removeEventListener("visibilitychange",visible);
     };
-  },[id,status,pilotEnabled]);
+  },[id,status,pilotEnabled,closed]);
 
   const create=async()=>{
     if(actionBusy.current||status!=="authenticated"||!pilotEnabled)return;

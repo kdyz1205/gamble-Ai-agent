@@ -185,6 +185,12 @@ test("two authenticated friends create, accept, answer and verify a no-money voi
     await expect(a.getByTestId("ios-quiz-arena")).toHaveAttribute("data-phase","completed");
     await expect(a.getByTestId("ios-quiz-arena")).toContainText("Verified victory");
     await expect(a.getByTestId("ios-quiz-arena").getByText("WINNER",{exact:true})).toBeVisible();
+    const redundantReads:string[]=[];
+    a.on("request",request=>{
+      if(request.method()==="GET"&&request.url()===BASE+"/api/quiz/"+id)redundantReads.push(request.url());
+    });
+    await a.waitForTimeout(3500); // Longer than one live room refresh.
+    expect(redundantReads).toEqual([]);
     await a.getByTestId("toggle-pico-3d").click();
     const verified3D=a.getByTestId("pico-3d-canvas");
     await expect(verified3D).toHaveAttribute("data-vfx-phase","completed",{timeout:20_000});
@@ -278,6 +284,23 @@ test("two authenticated friends create, accept, answer and verify a no-money voi
   }
 });
 
+
+test("Quiz preview rests when idle and responds to a tap without overriding reduced motion",async({page})=>{
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.goto(BASE+"/app/quiz");
+  const arena=page.getByTestId("ios-quiz-arena");
+  await expect(arena).toHaveAttribute("data-vfx","canvas",{timeout:15_000});
+  await expect(arena).toHaveAttribute("data-vfx","static",{timeout:12_000});
+  const running=()=>arena.evaluate(el=>el.getAnimations({subtree:true}).filter(a=>a.playState==="running").length);
+  await expect.poll(running).toBe(0);
+  await arena.click({position:{x:30,y:120}});
+  await expect(arena).toHaveAttribute("data-vfx","canvas");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await expect(arena).toHaveAttribute("data-vfx","static");
+  await arena.click({position:{x:30,y:120}});
+  expect(await running()).toBe(0);
+  await expect(arena).toHaveAttribute("data-vfx","static");
+});
 
 test("cinematic game-first HUD pauses offscreen and honors motion settings",async({browser},testInfo)=>{
   const context=await browser.newContext({
