@@ -2,6 +2,7 @@ package com.summonworld.app;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
@@ -39,21 +40,26 @@ public final class PortalActivity extends Activity {
             if (state.getInt("error") != 0) showError(state.getInt("error"));
             return;
         }
-        ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
-        if (shortcuts != null && shortcuts.getDynamicShortcuts().isEmpty()
-                && !shortcuts.isRateLimitingActive()) {
-            shortcuts.setDynamicShortcuts(Arrays.asList(
-                shortcut(CREATE, R.string.create), shortcut(EVIDENCE, R.string.evidence)));
-        }
+        Context context = getApplicationContext();
+        new Thread(() -> installShortcuts(context), "SummonShortcuts").start();
         // Never forward untrusted data, extras or callback URLs to the browser.
         open(route(getIntent().getAction()));
     }
 
-    private ShortcutInfo shortcut(String action, int title) {
-        return new ShortcutInfo.Builder(this, action)
-            .setShortLabel(getString(title))
-            .setIcon(Icon.createWithResource(this, R.drawable.app_icon))
-            .setIntent(new Intent(this, PortalActivity.class).setAction(action))
+    private static void installShortcuts(Context context) {
+        ShortcutManager shortcuts = context.getSystemService(ShortcutManager.class);
+        if (shortcuts != null && shortcuts.getDynamicShortcuts().isEmpty()
+                && !shortcuts.isRateLimitingActive()) {
+            shortcuts.setDynamicShortcuts(Arrays.asList(
+                shortcut(context, CREATE, R.string.create), shortcut(context, EVIDENCE, R.string.evidence)));
+        }
+    }
+
+    private static ShortcutInfo shortcut(Context context, String action, int title) {
+        return new ShortcutInfo.Builder(context, action)
+            .setShortLabel(context.getString(title))
+            .setIcon(Icon.createWithResource(context, R.drawable.app_icon))
+            .setIntent(new Intent(context, PortalActivity.class).setAction(action))
             .build();
     }
 
