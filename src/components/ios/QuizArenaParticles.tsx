@@ -140,7 +140,10 @@ export default function QuizArenaParticles({phase,paused=false}:{phase:Phase;pau
       }
       timerId=window.setTimeout(()=>{
         timerId=0;
+        // A preference can change while waiting for the next frame. Update
+        // the CSS fallback too, even if the media-query event hasn't fired.
         if(allowed())frameId=requestAnimationFrame(draw);
+        else if(!disposed)sync();
       },Math.max(0,1000/rate-8));
     }
     function sync(){
