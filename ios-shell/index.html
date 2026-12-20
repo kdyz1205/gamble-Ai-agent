@@ -22,7 +22,7 @@
       box-shadow:0 25px 70px #7c7d8b22, inset 0 1px white;
     }
     .symbol {font-size:10px;letter-spacing:.23em;font-weight:800;color:#7a947e;}
-    .portal { position:relative;width:230px;height:245px;margin:20px auto 13px;
+    .portal { position:relative;width:min(230px,100%);aspect-ratio:230/245;margin:20px auto 13px;
       display:grid;place-items:center;
       background:radial-gradient(ellipse at 50% 47%,#eefbea,transparent 72%);
     }
@@ -43,10 +43,10 @@
     .retry {display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:12px 24px;
       background:linear-gradient(135deg,#315e52,#467d66);border-radius:999px;color:#fff;
       text-decoration:none;font-size:14px;font-weight:750;box-shadow:0 10px 20px #315e5233;}
-    .fine {margin-top:16px;color:#7f8d85;font-size:11px;line-height:1.5;}
+    .fine {margin-top:16px;color:#586e61;font-size:13px;line-height:1.5;}
     .spark {position:absolute;color:#e5c38c;font-size:26px;}
     .spark.one {top:62px;left:19px;} .spark.two {top:79px;right:14px;}
-    @media (prefers-reduced-motion:no-preference) { .pico {animation:float 3s ease-in-out infinite;} @keyframes float { 0%,100% {transform:translateY(0)} 50% {transform:translateY(-6px)} } }
+    @media (max-height:670px) { .portal { width:145px;margin:12px auto; } .pico { width:100px;height:100px; } main { padding-block:20px; } }
   </style>
 </head>
 <body>
@@ -71,10 +71,19 @@
       </svg>
       <img class="portal-art" src="./pico-offline.webp" alt="" decoding="async" />
     </div>
-    <h1>Pico is opening<br />your world.</h1>
-    <p>Your little Familiar is looking for the portal. If this screen stays here, please check your connection.</p>
-    <a class="retry" href="https://summoner.world/app">Try the portal again →</a>
-    <div class="fine">Your Quests and credits are unchanged.</div>
+    <h1>Couldn’t connect</h1>
+    <p>Check your internet connection, then try opening your Quests again.</p>
+    <a class="retry" href="https://summoner.world/app">Try again</a>
+    <div class="fine">If you just sent proof, check your Quest before sending it again.</div>
   </main>
+  <script>
+    if (navigator.language.toLowerCase().startsWith("zh")) {
+      document.documentElement.lang = "zh-Hans";
+      document.querySelector("h1").textContent = "连接失败";
+      document.querySelector("p").textContent = "请检查网络连接，重新打开你的任务。";
+      document.querySelector(".retry").textContent = "重试";
+      document.querySelector(".fine").textContent = "如果刚刚上传了证明，请先查看任务状态，避免重复提交。";
+    }
+  </script>
 </body>
 </html>

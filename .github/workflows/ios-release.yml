@@ -5,6 +5,9 @@ on:
     paths:
       - "ios/**"
       - "ios-shell/**"
+      - "scripts/ios-*.cjs"
+      - "scripts/test-ios-*.cjs"
+      - "scripts/ios-*.swift"
       - "src/components/ios/**"
       - "src/components/EvidenceUploader.tsx"
       - "src/components/summons/PactComposer.tsx"
@@ -66,13 +69,15 @@ jobs:
           test -f ios/App/App.xcodeproj/project.pbxproj
           test -f ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
           npm run ios:sync
+          node scripts/test-ios-target.cjs
+          node scripts/test-ios-bundle.cjs
           npm run ios:doctor
           test -f ios/App/App/public/index.html
           cmp ios-shell/index.html ios/App/App/public/index.html
           cmp ios-shell/pico-offline.webp ios/App/App/public/pico-offline.webp
       - name: Compile unsigned iOS Release archive
         run: npm run ios:archive:unsigned
-      - name: Verify archived app bundle exists
+      - name: Verify production launch and offline retry in the unsigned archive
         shell: bash
         run: |
           set -euo pipefail
@@ -82,7 +87,7 @@ jobs:
           test -n "$app"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist"
-          test -f "$app/public/index.html" || test -f "$app/public/index.html.gz"
+          node scripts/ios-check-bundle.cjs "$app"
           echo "UNSIGNED_IOS_ARCHIVE_VERIFIED: $app"
       - uses: actions/upload-artifact@v4
         with:
@@ -140,11 +145,10 @@ jobs:
           node scripts/test-ios-xcodeproj-integrity.cjs
           if [[ "$SUM_IOS_TARGET" == 'preview' ]]; then
             PREVIEW_HOST=$(node -p 'new URL(process.env.SUM_IOS_APP_URL).hostname')
-            /usr/libexec/PlistBuddy -c "Add :WKAppBoundDomains:1 string $PREVIEW_HOST" ios/App/App/Info.plist
+            /usr/libexec/PlistBuddy -c "Set :WKAppBoundDomains:0 $PREVIEW_HOST" ios/App/App/Info.plist
           fi
           npm run ios:sync
-          node -e 'const x=require("./ios/App/App/capacitor.config.json");if(x.server?.url!==process.env.SUM_IOS_APP_URL)process.exit(1)'
-          npm run ios:doctor
+          node scripts/ios-check-bundle.cjs --prepare
           npm run ios:doctor
       - name: Install App Store Connect API key
         shell: bash
@@ -162,6 +166,7 @@ jobs:
             -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
             -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
+          node scripts/ios-check-bundle.cjs ios/build/SummonWorld.xcarchive/Products/Applications/App.app
       - name: Export signed App Store/TestFlight IPA
         shell: bash
         run: |
@@ -191,12 +196,17 @@ jobs:
           if-no-files-found: error
 
   simulator-smoke:
-    name: Boot real iPhone Simulator and capture SUM App
+    name: Boot iPhone Simulator and verify Quest action (${{ matrix.target }})
     if: github.event_name == 'pull_request'
     runs-on: macos-15
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [production, preview]
     env:
-      SUM_IOS_TARGET: preview
+      SUM_IOS_TARGET: ${{ matrix.target }}
+      SUM_IOS_APP_URL: ${{ matrix.target == 'production' && 'https://summoner.world/app' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -204,6 +214,7 @@ jobs:
           node-version: "22"
           cache: "npm"
       - name: Resolve the actual PR head Vercel preview (no stale fallback)
+        if: matrix.target == 'preview'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -240,10 +251,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          preview_host=$(node -p 'new URL(process.env.SUM_IOS_APP_URL).hostname')
-          /usr/libexec/PlistBuddy -c "Add :WKAppBoundDomains:1 string $preview_host" ios/App/App/Info.plist
+          if [[ "$SUM_IOS_TARGET" == 'preview' ]]; then
+            preview_host=$(node -p 'new URL(process.env.SUM_IOS_APP_URL).hostname')
+            /usr/libexec/PlistBuddy -c "Set :WKAppBoundDomains:0 $preview_host" ios/App/App/Info.plist
+          fi
           npm run ios:sync
-          node -e 'const c=require("./ios/App/App/capacitor.config.json");if(c.server?.url!==process.env.SUM_IOS_APP_URL)process.exit(1)'
+          node scripts/ios-check-bundle.cjs --prepare
           mkdir -p ios/build/simulator-evidence
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
@@ -253,14 +266,23 @@ jobs:
               tail -n 120 ios/build/simulator-evidence/xcodebuild.log
               exit 1
             }
-      - name: Boot, install, launch and screenshot iPhone Simulator
+      - name: Package the Simulator app and verify its extracted web target
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="ios/build/simulator-derived/Build/Products/Debug-iphonesimulator/App.app"
+          zip="ios/build/SummonWorld-Simulator-$SUM_IOS_TARGET.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+          shasum -a 256 "$zip" | tee ios/build/simulator-evidence/sha256.txt
+          ditto -x -k "$zip" "$RUNNER_TEMP/simulator-install"
+          node scripts/ios-check-bundle.cjs "$RUNNER_TEMP/simulator-install/App.app" | tee ios/build/simulator-evidence/bundle.txt
+      - name: Boot and install the extracted build, then verify the visible Quest action
         shell: bash
         run: |
           set -euo pipefail
           sim="$IOS_SIMULATOR_UDID"
-          app="ios/build/simulator-derived/Build/Products/Debug-iphonesimulator/App.app"
+          app="$RUNNER_TEMP/simulator-install/App.app"
           test -d "$app"
-          xcrun simctl boot "$sim"
           # Do not let a stalled macOS CoreSimulator hide a failure for 45 minutes.
           python3 - "$sim" <<'PY'
           import subprocess,sys
@@ -276,16 +298,35 @@ jobs:
           bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
           test "$bundle" = "com.summonworld.app"
           xcrun simctl launch "$sim" "$bundle" | tee ios/build/simulator-evidence/launch.log
-          sleep 15
-          xcrun simctl io "$sim" screenshot ios/build/simulator-evidence/iphone-app.png
-          sips -g pixelWidth -g pixelHeight ios/build/simulator-evidence/iphone-app.png
-          test -s ios/build/simulator-evidence/iphone-app.png
-          echo "IOS_SIMULATOR_NATIVE_LAUNCH_AND_SCREENSHOT_VERIFIED"
+          shot="ios/build/simulator-evidence/iphone-app.png"
+          labels="ios/build/simulator-evidence/visible-text.txt"
+          xcrun swiftc scripts/ios-verify-screen.swift -o "$RUNNER_TEMP/verify-screen"
+          for attempt in 1 2 3 4 5; do
+            sleep 5
+            xcrun simctl io "$sim" screenshot "$shot"
+            if "$RUNNER_TEMP/verify-screen" "$shot" > "$labels"; then
+              cat "$labels"
+              sips -g pixelWidth -g pixelHeight "$shot"
+              echo "IOS_SIMULATOR_QUEST_ACTION_VISIBLE $SUM_IOS_TARGET"
+              exit 0
+            fi
+          done
+          cat "$labels"
+          echo "Quest action not visible in iPhone Simulator" >&2
+          exit 1
+      - name: Downloadable Simulator app with executable permissions preserved
+        uses: actions/upload-artifact@v4
+        with:
+          name: SummonWorld-Simulator-${{ matrix.target }}
+          path: ios/build/SummonWorld-Simulator-${{ matrix.target }}.zip
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
       - name: Keep the actual simulator evidence even on failure
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: SummonWorld-iPhone-Simulator-Smoke
+          name: SummonWorld-iPhone-Simulator-Smoke-${{ matrix.target }}
           path: ios/build/simulator-evidence/
           retention-days: 7
           if-no-files-found: warn

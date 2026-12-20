@@ -61,6 +61,7 @@
 	<key>WKAppBoundDomains</key>
 	<array>
 		<string>summoner.world</string>
+		<string>localhost</string>
 	</array>
 </dict>
 </plist>
