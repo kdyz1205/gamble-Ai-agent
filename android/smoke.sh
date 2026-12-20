@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Only exercise network controls and browser setup on a disposable CI emulator.
+[[ "${GITHUB_ACTIONS:-}" == true && "$(adb shell getprop ro.kernel.qemu)" == 1 ]]
+adb shell wm size 800x1680
+adb shell wm density 320
 pkg=com.summonworld.app.preview
 activity="$pkg/com.summonworld.app.PortalActivity"
 mkdir -p android-evidence
@@ -35,18 +39,5 @@ for attempt in $(seq 1 30); do
   sleep 1
 done
 adb shell input tap "$x" "$y"
-sleep 2
-snapshot retry
-if grep -Fq 'You’re offline' android-evidence/retry.xml; then
-  echo "The offline screen did not recover."
-  exit 1
-fi
-if grep -Fq 'Browser unavailable' android-evidence/retry.xml; then
-  echo "System image has no browser. Verified the browser recovery path only."
-else
-  # With a browser installed, it or the system chooser must have taken focus.
-  grep -q 'package="' android-evidence/retry.xml
-  if grep -Fq "package=\"$pkg\"" android-evidence/retry.xml; then exit 1; fi
-  echo "Android handed the request to a browser or system chooser."
-fi
+python3 android/verify-quest.py
 if adb logcat -d -b crash | grep -F "Process: $pkg" >/dev/null; then exit 1; fi
