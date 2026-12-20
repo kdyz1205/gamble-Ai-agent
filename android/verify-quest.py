@@ -8,7 +8,10 @@ import xml.etree.ElementTree as ET
 
 EVIDENCE = Path("android-evidence")
 CHROME = "com.android.chrome"
-ORIGIN = re.compile(r"(?:https://)?(?:www\.)?summoner\.world(?:/.*)?", re.I)
+HOST = Path("package/target.txt").read_text(encoding="utf-8").strip()
+if not re.fullmatch(r"summoner\.world|stubborn-git-[a-z0-9-]+-kdyz1205s-projects\.vercel\.app", HOST):
+    raise SystemExit("Unrecognized app target")
+ORIGIN = re.compile(r"(?:https://)?" + re.escape(HOST) + r"(?:/.*)?", re.I)
 
 
 def adb(*args):
@@ -84,11 +87,11 @@ def verify():
             start = web_action(nodes, {"start a quest"})
             if start is not None:
                 save(root, "quest")
-                print("ANDROID_QUEST_ACTION_VISIBLE summoner.world", flush=True)
+                print("ANDROID_QUEST_ACTION_VISIBLE", HOST, flush=True)
                 adb("shell", "input", "tap", *center(start))
                 stage = "create"
         elif web_action(nodes, {"quest forge", "new quest"}) is not None:
-            print("ANDROID_QUEST_CREATOR_VISIBLE summoner.world", flush=True)
+            print("ANDROID_QUEST_CREATOR_VISIBLE", HOST, flush=True)
             return
     raise SystemExit(f"Could not verify live {stage} screen. Inspect Android-device-check.")
 

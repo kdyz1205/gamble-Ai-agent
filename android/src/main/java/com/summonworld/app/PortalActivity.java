@@ -96,7 +96,7 @@ public final class PortalActivity extends Activity {
             .setShowTitle(true)
             .build();
         try {
-            tab.launchUrl(this, Uri.parse("https://summoner.world" + path));
+            tab.launchUrl(this, Uri.parse(BuildConfig.ORIGIN + path));
             error = 0;
             destination = HOME;
             ((TextView) findViewById(R.id.title)).setText(R.string.welcome);
