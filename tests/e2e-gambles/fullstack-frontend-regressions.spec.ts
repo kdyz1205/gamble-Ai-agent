@@ -39,44 +39,74 @@ async function prepare(page: Page) {
   await page.route("**/api/quiz/history", (route) => route.fulfill({ status: 503, json: { error: "History fixture is outside this client-race test" } }));
 }
 
-test("an old Quiz polling response cannot reopen a successfully cancelled invitation", async ({ page }) => {
-  await prepare(page);
-  let reads = 0, cancelled = false;
-  let release: () => void = () => {};
-  let pending: () => void = () => {};
-  const pendingRead = new Promise<void>((resolve) => { pending = resolve; });
-  const releaseRead = new Promise<void>((resolve) => { release = resolve; });
-  await page.route(`**/api/quiz/${roomA}`, async (route) => {
-    const snapshot = view(roomA, cancelled ? "cancelled" : "open");
-    reads++;
-    if (reads === 2) { pending(); await releaseRead; }
-    await route.fulfill({ json: { quiz: snapshot } });
+for (const timing of ["pending request", "parsed reply"] as const) {
+  test(`a stale Quiz ${timing} cannot reopen a successfully cancelled invitation`, async ({ page }) => {
+    await prepare(page);
+    // Hold the second read either in transport or after JSON parsing. A cancelled
+    // fetch has no response event. An already parsed answer still reaches React.
+    if (timing === "parsed reply") {
+      await page.addInitScript((path) => {
+        const parse = Response.prototype.json;
+        let count = 0;
+        Response.prototype.json = async function() {
+          const body = await parse.call(this);
+          if (this.url.endsWith(path) && ++count === 2) {
+            await new Promise<void>(resolve => {
+              window.addEventListener("release-quiz-reply", () => resolve(), {once:true});
+              document.documentElement.dataset.quizRead = "held";
+            });
+            document.documentElement.dataset.quizRead = "released";
+          }
+          return body;
+        };
+      }, `/api/quiz/${roomA}`);
+    }
+    let reads = 0, cancelled = false;
+    let release: () => void = () => {};
+    let pending: () => void = () => {};
+    const pendingRead = new Promise<void>((resolve) => { pending = resolve; });
+    const releaseRead = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(`**/api/quiz/${roomA}`, async (route) => {
+      const snapshot = view(roomA, cancelled ? "cancelled" : "open");
+      reads++;
+      if (reads === 2 && timing === "pending request") { pending(); await releaseRead; }
+      await route.fulfill({ json: { quiz: snapshot } });
+    });
+    await page.route(`**/api/quiz/${roomA}/cancel`, async (route) => {
+      cancelled = true;
+      await route.fulfill({ json: { quiz: view(roomA, "cancelled") } });
+    });
+    await page.goto(`${BASE}/app/quiz?id=${roomA}`);
+    await expect(page.getByTestId("quiz-cancel-invite")).toBeVisible();
+    if (timing === "pending request") await pendingRead;
+    else await expect(page.locator("html")).toHaveAttribute("data-quiz-read", "held", {timeout: 10_000});
+    const aborted = timing === "pending request" ? page.waitForEvent("requestfailed", {
+      predicate: request => request.url().endsWith(`/api/quiz/${roomA}`), timeout: 10_000,
+    }) : null;
+    await page.getByTestId("quiz-cancel-invite").click();
+    await expect(page.getByTestId("quiz-cancelled")).toBeVisible();
+    await page.evaluate(() => {
+      const phase = document.querySelector('[data-testid="ios-quiz-arena"]')!;
+      (window as unknown as { quizRegressionPhases: string[] }).quizRegressionPhases = [];
+      new MutationObserver(() => {
+        (window as unknown as { quizRegressionPhases: string[] }).quizRegressionPhases.push(phase.getAttribute("data-phase") ?? "missing");
+      }).observe(phase, { attributes: true, attributeFilter: ["data-phase"] });
+    });
+    if (aborted) {
+      release();
+      expect((await aborted).failure()?.errorText).toMatch(/abort|cancel/i);
+    } else {
+      await page.evaluate(() => window.dispatchEvent(new Event("release-quiz-reply")));
+      await expect(page.locator("html")).toHaveAttribute("data-quiz-read", "released");
+    }
+    // Allow the deliberately stale response to reach React before reading the
+    // transition log; auto-retrying an assertion could mask a brief regression.
+    await page.waitForTimeout(3500);
+    expect(reads).toBe(2);
+    expect(await page.evaluate(() => (window as unknown as { quizRegressionPhases: string[] }).quizRegressionPhases)).not.toContain("open");
+    expect(await page.getByTestId("ios-quiz-arena").getAttribute("data-phase")).toBe("cancelled");
   });
-  await page.route(`**/api/quiz/${roomA}/cancel`, async (route) => {
-    cancelled = true;
-    await route.fulfill({ json: { quiz: view(roomA, "cancelled") } });
-  });
-  await page.goto(`${BASE}/app/quiz?id=${roomA}`);
-  await expect(page.getByTestId("quiz-cancel-invite")).toBeVisible();
-  await pendingRead;
-  await page.getByTestId("quiz-cancel-invite").click();
-  await expect(page.getByTestId("quiz-cancelled")).toBeVisible();
-  await page.evaluate(() => {
-    const phase = document.querySelector('[data-testid="ios-quiz-arena"]')!;
-    (window as unknown as { quizRegressionPhases: string[] }).quizRegressionPhases = [];
-    new MutationObserver(() => {
-      (window as unknown as { quizRegressionPhases: string[] }).quizRegressionPhases.push(phase.getAttribute("data-phase") ?? "missing");
-    }).observe(phase, { attributes: true, attributeFilter: ["data-phase"] });
-  });
-  const oldReply = page.waitForResponse((response) => response.url().endsWith(`/api/quiz/${roomA}`));
-  release();
-  await oldReply;
-  // Allow the deliberately stale response to reach React before reading the
-  // transition log; auto-retrying an assertion could mask a brief regression.
-  await page.waitForTimeout(250);
-  expect(await page.evaluate(() => (window as unknown as { quizRegressionPhases: string[] }).quizRegressionPhases)).not.toContain("open");
-  expect(await page.getByTestId("ios-quiz-arena").getAttribute("data-phase")).toBe("cancelled");
-});
+}
 
 test("client-side rematch navigation clears answers from the previous room", async ({ page }) => {
   await prepare(page);
