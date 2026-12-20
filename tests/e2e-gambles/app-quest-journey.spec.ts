@@ -119,6 +119,11 @@ test("App: two-player proof, guarded referee, consented deadline verdict, no cou
     const creatorPage = await creator.context.newPage();
     await creatorPage.goto(base + "/app/quest?id=" + proofQuest);
     await expect(creatorPage.getByTestId("ios-judge-gate")).toBeVisible();
+    const stale = await creator.context.request.post(base + "/api/challenges/" + proofQuest + "/judge", {
+      data: { tier: 1, deadlineOnly: true },
+    });
+    expect(stale.status()).toBe(409);
+    expect((await stale.json()).error).toMatch(/Both players submitted proof/);
     const trigger = creatorPage.getByTestId("ios-run-judge");
     await expect(trigger).toBeEnabled();
     await expect(trigger).toHaveText(/free/i);
@@ -210,11 +215,16 @@ test("App: two-player proof, guarded referee, consented deadline verdict, no cou
       'UPDATE "Challenge" SET deadline=NOW()-INTERVAL \'1 minute\',status=$2 WHERE id=$1',
       [deadlineQuest, "judging"],
     );
-    const deadlineDecision = await creator.context.request.post(base + "/api/challenges/" + deadlineQuest + "/judge", {
-      data: { tier: 1 },
-    });
+    const expired = await creator.context.newPage();
+    await expired.goto(base + "/app/quest?id=" + deadlineQuest);
+    const decision = expired.waitForResponse(r => r.url().endsWith("/" + deadlineQuest + "/judge") && r.request().method() === "POST");
+    await expired.getByTestId("deadline-verdict").click();
+    const deadlineDecision = await decision;
+    expect(deadlineDecision.request().postDataJSON().deadlineOnly).toBe(true);
     expect(deadlineDecision.status(), await deadlineDecision.text()).toBe(200);
-    expect((await deadlineDecision.json()).judgment.winnerId).toBeNull();
+    expect(await deadlineDecision.json()).toMatchObject({creditsUsed:0,judgment:{winnerId:null,method:"rules"}});
+    await expect(expired.getByTestId("ios-verdict-ready")).toBeVisible();
+    await expired.close();
 
     for (const participant of [creator, friend]) {
       const page = await participant.context.newPage();

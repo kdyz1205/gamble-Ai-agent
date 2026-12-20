@@ -51,6 +51,7 @@ export interface ExecuteJudgmentOptions {
   providerId?: string;
   model?: string;
   allowLive?: boolean;
+  deadlineOnly?: boolean;
 }
 
 /**
@@ -120,6 +121,11 @@ async function executeClaimedJudgment(
   const proofUserIds = new Set(challenge.evidence.map((e) => e.userId));
   const hasBothProof = challenge.participants.filter((p) => p.role === "creator" || p.role === "opponent")
     .every((p) => proofUserIds.has(p.userId));
+  // A mobile page can be stale when the second proof arrives. Never upgrade a
+  // request for a free deadline ruling into an inference or a credit charge.
+  if (options?.deadlineOnly && hasBothProof) {
+    return { ok: false, error: "Both players submitted proof. Refresh the Quest to review both records.", status: 409 };
+  }
   let cost = challenge.stake > 0 && hasBothProof ? TIER_MULTIPLIER[tierId] : 0;
   const balance = await getCredits(payerUserId);
   if (balance < cost) {

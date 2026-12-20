@@ -5,7 +5,7 @@ const A='synthetic_account_a',B='synthetic_account_b';
 const privateText='SYNTHETIC_PRIVATE_A_DO_NOT_REUSE';
 test.use({viewport:{width:390,height:844},video:'off'});
 test.setTimeout(45000);
-function quest(id=QUEST){return {id,title:privateText,description:'Synthetic controlled client boundary; not a production account.',creatorId:A,creator:{id:A,username:'Synthetic A'},status:'live',type:'General',visibility:'invite_only',isPublic:false,stake:0,evidenceType:'text',rules:'Each participant submits their own note.',proposition:'Compare notes',arbiter:'ai',maxParticipants:2,deadline:'2027-01-01T12:00:00.000Z',createdAt:'2026-10-28T00:00:00.000Z',participants:[A,B].map((id,i)=>({user:{id,username:i?'Synthetic B':'Synthetic A'},userId:id,role:i?'opponent':'creator',status:'accepted'})),evidence:[],judgments:[],_count:{evidence:0,judgments:0}};}
+function quest(id=QUEST){return {id,title:privateText,description:'Synthetic controlled client boundary; not a production account.',creatorId:A,creator:{id:A,username:'Synthetic A'},status:'live',type:'General',visibility:'invite_only',isPublic:false,stake:0,evidenceType:'text',rules:'Each participant submits their own note.',proposition:'Compare notes',arbiter:'ai',maxParticipants:2,deadline:new Date(Date.now()+86_400_000).toISOString(),createdAt:'2026-10-28T00:00:00.000Z',participants:[A,B].map((id,i)=>({user:{id,username:i?'Synthetic B':'Synthetic A'},userId:id,role:i?'opponent':'creator',status:'accepted'})),evidence:[],judgments:[],_count:{evidence:0,judgments:0}};}
 async function setup(page:Page){
  let owner:string|null=A;
  await page.emulateMedia({reducedMotion:'reduce'});

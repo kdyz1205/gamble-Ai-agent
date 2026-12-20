@@ -126,14 +126,14 @@ async function main() {
     const voidQuest = await createQuest(`void_${stake}`, stake);
     await acceptQuest(voidQuest);
     const beforeVoid = await balances(voidQuest.ids);
-    const early = await executeChallengeJudgment(voidQuest.challengeId, 1, { allowLive: true });
+    const early = await executeChallengeJudgment(voidQuest.challengeId, 1, { allowLive: true, deadlineOnly: true });
     assert.equal(early.ok, false);
     assert("status" in early && early.status === 409);
     assert.deepEqual(await balances(voidQuest.ids), beforeVoid);
     await assertNoInference(voidQuest.challengeId);
     pass("no proof before deadline blocks judgment without credits or model requests");
     await prisma.challenge.update({ where: { id: voidQuest.challengeId }, data: { deadline: new Date(Date.now() - 60_000) } });
-    const voidResult = await executeChallengeJudgment(voidQuest.challengeId, 1, { allowLive: true });
+    const voidResult = await executeChallengeJudgment(voidQuest.challengeId, 1, { allowLive: true, deadlineOnly: true });
     assert.equal(voidResult.ok, true, JSON.stringify(voidResult));
     if (!voidResult.ok) throw new Error("No void result");
     assert.equal(voidResult.judgment.winnerId, null);
@@ -164,7 +164,7 @@ async function main() {
   pass("one missing proof before deadline blocks paid judgment without state mutation");
   await prisma.challenge.update({ where: { id: forfeitQuest.challengeId }, data: { deadline: new Date(Date.now() - 60_000) } });
   const attempts = await Promise.all([
-    executeChallengeJudgment(forfeitQuest.challengeId, 1, { allowLive: true }),
+    executeChallengeJudgment(forfeitQuest.challengeId, 1, { allowLive: true, deadlineOnly: true }),
     executeChallengeJudgment(forfeitQuest.challengeId, 1, { allowLive: true }),
   ]);
   assert.equal(attempts.filter((result) => result.ok).length, 1);

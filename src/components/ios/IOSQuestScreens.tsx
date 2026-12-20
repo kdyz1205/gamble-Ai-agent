@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect,useRef,useState} from "react";
+import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from "react";
 import {isConfirmedEvidenceSubmission} from "@/lib/evidence-client";
 import {SumText,useSumLanguage,translated} from "@/components/locale/SumLanguage";
 import {useSession} from "next-auth/react";
@@ -54,6 +54,59 @@ function QuestMissing({loading,error,retry,returnTo}: {loading:boolean;error:str
       {retry&&error&&<button type="button" className="ios-secondary-button" onClick={retry}><SumText en="Try again" zh="重试"/></button>}</>;
 }
 
+// Wake once at the cutoff, including after a suspended mobile tab resumes.
+// The server independently enforces its clock and the accepted player list.
+function useProofClosed(deadline?: string | null) {
+  const cutoff = deadline ? Date.parse(deadline) : NaN;
+  const subscribe = useCallback((notify: () => void) => {
+    if (!Number.isFinite(cutoff)) return () => {};
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      clearTimeout(timer);
+      const remaining = cutoff - Date.now();
+      if (remaining <= 0) notify();
+      else timer = setTimeout(check, Math.min(remaining, 2_147_483_647));
+    };
+    check();
+    document.addEventListener("visibilitychange", check);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", check); };
+  }, [cutoff]);
+  return useSyncExternalStore(subscribe, () => Date.now() >= cutoff, () => false);
+}
+
+function DeadlineDecision({quest, creator, refresh}: {
+  quest: api.ChallengeData; creator: boolean; refresh: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+  async function decide() {
+    if (!creator || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await api.judgeChallenge(quest.id, 1, { deadlineOnly: true });
+      refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Refresh the Quest and try again.");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+  return <section className="ios-quest-judge">
+    <h2><SumText en="Proof window closed" zh="证据提交已截止"/></h2>
+    {creator ? <>
+      <p><SumText en="Apply the deadline rule to the submitted proof. Both players can then accept the result or ask for review." zh="按截止规则判定已有证据。双方随后可确认结果或申请复核。"/></p>
+      <button type="button" disabled={busy} className="ios-primary" data-testid="deadline-verdict" onClick={() => void decide()}>
+        {busy ? <SumText en="Checking proof…" zh="正在核对证据…"/> : <SumText en="Apply deadline rule · 0 credits" zh="按截止规则判定 · 0 积分"/>}
+      </button>
+      {error && <p role="alert" className="ios-message ios-message--error">{error}</p>}
+    </> : <p><SumText en="The creator can request a deadline ruling. Refresh to see the result." zh="发起人可请求按截止规则判定。刷新查看结果。"/></p>}
+  </section>;
+}
+
 export function QuestDetailScreen({id,returnTo}: {id?:string;returnTo?:string}) {
   const language=useSumLanguage();
   const {quest,loading,error,refresh}=useQuest(id);
@@ -61,6 +114,12 @@ export function QuestDetailScreen({id,returnTo}: {id?:string;returnTo?:string}) 
 
   const me=session?.user?.id;
   const creator=Boolean(me&&quest?.creatorId===me);
+  const closed=useProofClosed(quest?.deadline);
+  const players=quest?.participants.filter(p=>p.status==="accepted"&&["creator","opponent"].includes(p.role))??[];
+  const playing=players.some(p=>p.user.id===me);
+  const deadlineDecision=closed && playing && players.length===2 &&
+    players.some(p=>!quest?.evidence?.some(row=>row.userId===p.user.id)) &&
+    !quest?.judgments?.length && quest?.proofAccess!=="players_only";
   return <IosFrame title="Quest Detail" eyebrow="YOUR REAL ADVENTURE" back={questReturnTo(returnTo)||"/app/today"} navigationContext={returnTo}>
     {!quest?<QuestMissing loading={loading} error={error} id={id} retry={refresh} returnTo={returnTo}/>:
     <>
@@ -94,11 +153,13 @@ export function QuestDetailScreen({id,returnTo}: {id?:string;returnTo?:string}) 
       {quest.arbiter==="quiz-curated-mcq-v1"
         ? <IOSQuestJudgment quest={quest} userId={me} onUpdated={refresh}/>
         : <>
-          {quest.status==="live"&&<IosAction href={questRoute("evidence-add",quest.id,returnTo)}>
+          {deadlineDecision && ["live","judging"].includes(quest.status) &&
+            <DeadlineDecision key={quest.id} quest={quest} creator={creator} refresh={refresh}/>}
+          {quest.status==="live" && !closed && playing && <IosAction href={questRoute("evidence-add",quest.id,returnTo)}>
             {quest.evidence?.some(row=>row.userId===me) ? translated(language,"View proof status","查看证据状态") : translated(language,"Submit your proof","提交证据")}
           </IosAction>}
           {quest.status==="settled"&&<IosAction href={questRoute("quest-complete",quest.id,returnTo)}><SumText en="View real result" zh="查看真实结果"/></IosAction>}
-          {["judging","pending_settlement","disputed"].includes(quest.status)&&
+          {!(deadlineDecision && quest.status==="judging") && ["judging","pending_settlement","disputed"].includes(quest.status)&&
             <IOSQuestJudgment quest={quest} userId={me} onUpdated={refresh}/>}
         </>}
       <button type="button" className="ios-text-action ios-refresh" onClick={refresh}><SumText en="Refresh Quest status" zh="刷新 Quest 状态"/></button>
@@ -122,14 +183,15 @@ function EvidenceAddContent({id,returnTo}:{id?:string;returnTo?:string}) {
   const saving=useRef(false);
   const mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+  const closed=useProofClosed(quest?.deadline);
   const accepted=Boolean(quest&&session?.user?.id&&quest.participants.some(
-    p=>p.user.id===session.user.id&&p.status==="accepted"
+    p=>p.user.id===session.user.id&&p.status==="accepted"&&["creator","opponent"].includes(p.role)
   ));
   const policy=(quest?.evidenceType||"").toLowerCase();
   const textAllowed=policy==="text"||policy==="self_report";
   const alreadySubmitted=Boolean(quest?.evidence?.some(p=>p.userId===session?.user?.id));
   const save=async()=>{
-    if(!quest||quest.status!=="live"||!accepted||!textAllowed||!note.trim()||saving.current||!mounted.current)return;
+    if(!quest||closed||quest.status!=="live"||!accepted||!textAllowed||!note.trim()||saving.current||!mounted.current)return;
     saving.current=true;setBusy(true);setSubmitError("");
     try{
       const result=await api.submitEvidence(quest.id,{type:"text",description:note.trim()});
@@ -150,11 +212,15 @@ function EvidenceAddContent({id,returnTo}:{id?:string;returnTo?:string}) {
           <h1>{quest.title}</h1>
         </div>
       </section>
-      {quest.status!=="live"?<IosEmpty image={visuals.mascot} heading={translated(language,"Proof is not open yet.","暂时无法提交证据。")}
+      {closed && !success && !alreadySubmitted ? <IosEmpty image={visuals.mascot}
+        heading={translated(language,"Proof window closed","证据提交已截止")}
+        description={translated(language,"Check the Quest for a deadline ruling or result.","返回挑战查看截止判定或结果。")}
+        action={translated(language,"View Quest","查看 Quest")} href={questRoute("quest",quest.id,returnTo)}/>:
+      quest.status!=="live"?<IosEmpty image={visuals.mascot} heading={translated(language,"Proof is not open yet.","暂时无法提交证据。")}
         description={translated(language,"Quest status: ","Quest 状态：")+quest.status+translated(language,". Evidence may only be changed while a Quest is live.","。只有 Quest 进行中才能修改证据。")} action={translated(language,"View Quest","查看 Quest")} href={questRoute("quest",quest.id,returnTo)}/>:
       !accepted?<AuthInvitation title={translated(language,"Only accepted players can submit proof.","只有正式加入的玩家才能提交证据。")} detail={translated(language,"Sign in with the account participating in this Quest.","请使用参与该 Quest 的账号登录。")}/>:
       success||alreadySubmitted?<IosEmpty image={visuals.mascotHappy} heading={translated(language,"Your proof was saved.","你的证据已保存。")}
-        description={translated(language,"Your real proof submission is recorded. The referee cannot judge until every required player has submitted.","证据已真实记录。所有必要玩家提交证据后，才能进入裁判审核。")} action={translated(language,"View Quest","查看 Quest")} href={questRoute("quest",quest.id,returnTo)}/>:
+        description={translated(language,"Proof recorded. Review starts after both players submit or the deadline passes.","证据已记录。双方提交后或截止后可请求判定。")} action={translated(language,"View Quest","查看 Quest")} href={questRoute("quest",quest.id,returnTo)}/>:
       <>
         <section className="ios-proof-form">
           <h2><SumText en="What happened?" zh="发生了什么？"/></h2><p><SumText en="Describe the real attempt and keep the agreed proof requirements in mind." zh="请如实描述这次行动，并遵守双方事先确认的证据要求。"/></p>
