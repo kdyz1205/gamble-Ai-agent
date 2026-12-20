@@ -21,7 +21,7 @@ test.describe("iOS entry shell", () => {
     expect(manifestResponse.status()).toBe(200);
     expect(manifestResponse.headers()["content-type"]).toContain("manifest");
     const manifest = await manifestResponse.json();
-    expect(manifest.start_url).toBe("/enter");
+    expect(manifest.start_url).toBe("/app/today");
     expect(manifest.display).toBe("standalone");
     expect(manifest.icons).toEqual(
       expect.arrayContaining([

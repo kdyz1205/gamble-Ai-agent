@@ -14,6 +14,7 @@ export async function GET(req: NextRequest) {
   if (limit === null || offset === null) return Response.json({ error: "Invalid pagination" }, { status: 400 });
 
   const user = await getAuthUser();
+  if (mine && !user) return unauthorized();
 
   const where: Record<string, unknown> = { isPublic: true, visibility: "public" };
   if (status) where.status = status;

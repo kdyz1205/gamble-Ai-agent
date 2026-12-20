@@ -7,6 +7,7 @@ tests/e2e-gambles/.playwright/
 gambles-recordings/
 Workflow_Pictures/
 output/
+/android/
 /ios/
 /ios-shell/
 *.log

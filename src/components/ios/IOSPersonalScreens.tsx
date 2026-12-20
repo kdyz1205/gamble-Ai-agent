@@ -6,6 +6,7 @@ import Link from "next/link";
 import { signOut, useSession } from "next-auth/react";
 import AuthModal from "@/components/AuthModal";
 import { IosAction, IosArt, IosFrame, IosIcon, IosQuestCard, visuals } from "./IOSAppUI";
+import { InstallApp } from "../InstallApp";
 import {useOwnQuests,useCreditBalance,useEvidenceGallery} from "./IOSAppData";
 import IOSDailyRituals, {useDeviceRituals} from "./IOSDailyRituals";
 import {SumText,useSumLanguage,translated,selectSumLanguage} from "@/components/locale/SumLanguage";
@@ -87,8 +88,8 @@ export function TodayScreen() {
 export function ProfileScreen() {
   const language=useSumLanguage();
   const {data:session,status}=useSession();
-  const {quests,loading,error,signedIn}=useOwnQuests();
-  const {credits,loading:creditsLoading,error:creditError}=useCreditBalance();
+  const {quests,total,loading,error,signedIn}=useOwnQuests();
+  const {credits,isReviewer,loading:creditsLoading,error:creditError}=useCreditBalance();
   const count=quests.filter(q=>q.status==="settled").length;
   const menu=[
     ["Your Quests","我的 Quest","today","/app/today"],
@@ -109,8 +110,8 @@ export function ProfileScreen() {
         <SumText en="Your personal Quest record" zh="你的个人 Quest 记录"/>:
         <SumText en="Sign in for your own Quest history" zh="登录后查看你的 Quest 历史"/>}</p>
       {signedIn && <div className="ios-metrics ios-metrics--profile">
-        <div><strong>{loading?"–":count}</strong><span><SumText en="Settled" zh="已结算"/></span></div>
-        <div><strong>{loading?"–":quests.length}</strong><span><SumText en="Quests" zh="Quest"/></span></div>
+        <div><strong>{loading||error?"–":count}</strong><span>{total>quests.length ? <SumText en="Settled in last 50" zh="近 50 条已结算"/> : <SumText en="Settled" zh="已结算"/>}</span></div>
+        <div><strong>{loading||error?"–":total}</strong><span><SumText en="Quests" zh="Quest"/></span></div>
         <div><strong>{creditsLoading?"–":credits??"–"}</strong><span><SumText en="Credits" zh="积分"/></span></div>
       </div>}
     </section>
@@ -118,7 +119,12 @@ export function ProfileScreen() {
       {error && <p role="alert" className="ios-message ios-message--error">{error}</p>}
       {creditError && <p role="alert" className="ios-message ios-message--error">{creditError}</p>}
     </>}
+    <InstallApp/>
     <section className="ios-menu" aria-label={translated(language,"Your account","你的账号")}>
+      {signedIn && isReviewer && <Link href="/reviews" prefetch={false} className="ios-menu__row">
+        <span className="ios-menu__icon"><IosIcon name="shield"/></span>
+        <strong><SumText en="Review queue" zh="人工复核"/></strong><IosIcon name="arrow" size={17}/>
+      </Link>}
       {menu.map(([label,zh,icon,href])=><Link key={href} href={href} className="ios-menu__row">
         <span className="ios-menu__icon"><IosIcon name={icon==="today"?"calendar":icon}/></span>
         <strong>{translated(language,label,zh)}</strong><IosIcon name="arrow" size={17}/>

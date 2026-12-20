@@ -14,6 +14,7 @@ export async function GET() {
     where: { id: user.userId },
     select: {
       credits: true,
+      isReviewer: true,
       totalCreditsWon: true,
       totalCreditsLost: true,
       totalCreditsBought: true,
@@ -32,6 +33,7 @@ export async function GET() {
   });
 
   return Response.json({
+    isReviewer: dbUser.isReviewer,
     offChain: {
       credits: dbUser.credits,
       stats: { won: dbUser.totalCreditsWon, lost: dbUser.totalCreditsLost, bought: dbUser.totalCreditsBought },

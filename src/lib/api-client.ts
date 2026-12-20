@@ -35,6 +35,7 @@ export interface TierInfo {
 }
 
 export interface TokenData {
+  isReviewer?: boolean;
   offChain: {
     credits: number;
     stats: { won: number; lost: number; bought: number };

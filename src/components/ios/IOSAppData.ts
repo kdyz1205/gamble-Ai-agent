@@ -19,19 +19,19 @@ export function useOwnQuests(enabled=true) {
   const [revision,setRevision]=useState(0);
   const refresh=useCallback(()=>setRevision(value=>value+1),[]);
   const scope=enabled&&status==="authenticated"&&userId?JSON.stringify([userId,revision]):null;
-  const [snapshot,setSnapshot]=useState<{scope:string;quests:api.ChallengeData[];error:string}|null>(null);
+  const [snapshot,setSnapshot]=useState<{scope:string;quests:api.ChallengeData[];total:number;error:string}|null>(null);
   const current=scope&&snapshot?.scope===scope?snapshot:null;
   useEffect(()=>{
     if(!scope)return;
     let active=true;
     api.listChallenges({mine:true,limit:50}).then(data=>{
-      if(active)setSnapshot({scope,quests:data.challenges,error:""});
-    }).catch(error=>{if(active)setSnapshot({scope,quests:[],error:message(error)});});
+      if(active)setSnapshot({scope,quests:data.challenges,total:data.total,error:""});
+    }).catch(error=>{if(active)setSnapshot({scope,quests:[],total:0,error:message(error)});});
     return()=>{active=false;};
   },[scope]);
   // Gate at render time, before effects run: another identity never receives an
   // old owner's cached rows, even for a single render during session changes.
-  return {quests:current?.quests??emptyQuests,loading:enabled&&(status==="loading"||Boolean(scope&&!current)),
+  return {quests:current?.quests??emptyQuests,total:current?.total??0,loading:enabled&&(status==="loading"||Boolean(scope&&!current)),
     error:current?.error??"",refresh,signedIn:status==="authenticated"&&!!userId,userId,scope};
 }
 
@@ -92,16 +92,16 @@ export function useCreditBalance(enabled=true) {
   const {status,data:session}=useSession();
   const userId=session?.user?.id;
   const scope=enabled&&status==="authenticated"&&userId?userId:null;
-  const [snapshot,setSnapshot]=useState<{scope:string;credits:number|null;error:string}|null>(null);
+  const [snapshot,setSnapshot]=useState<{scope:string;credits:number|null;isReviewer:boolean;error:string}|null>(null);
   const current=scope&&snapshot?.scope===scope?snapshot:null;
   useEffect(()=>{
     if(!scope)return;
     let active=true;
-    api.getTokenStatus().then(data=>{if(active)setSnapshot({scope,credits:data.offChain.credits,error:""});})
-      .catch(error=>{if(active)setSnapshot({scope,credits:null,error:message(error)});});
+    api.getTokenStatus().then(data=>{if(active)setSnapshot({scope,credits:data.offChain.credits,isReviewer:data.isReviewer===true,error:""});})
+      .catch(error=>{if(active)setSnapshot({scope,credits:null,isReviewer:false,error:message(error)});});
     return()=>{active=false;};
   },[scope]);
-  return {credits:current?.credits??null,loading:enabled&&(status==="loading"||Boolean(scope&&!current)),error:current?.error??""};
+  return {isReviewer:current?.isReviewer===true,credits:current?.credits??null,loading:enabled&&(status==="loading"||Boolean(scope&&!current)),error:current?.error??""};
 }
 
 type GalleryEvidence={id:string;type:string;url:string|null;description:string|null;createdAt:string;questId:string;questTitle:string};
