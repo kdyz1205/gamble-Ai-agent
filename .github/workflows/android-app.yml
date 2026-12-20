@@ -23,13 +23,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
           gradle-version: "8.11.1"
       - name: Build installable Android preview
         run: |
-          sdkmanager "platforms;android-36" "build-tools;35.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
           gradle -p android assemblePreview lintPreview --stacktrace
       - name: Verify signature, package and permission boundary
         run: |
