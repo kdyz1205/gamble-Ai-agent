@@ -1,0 +1,74 @@
+name: Android App
+on:
+  push:
+    branches: [codex/summoner-mobile-app-20261220]
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          gradle-version: "8.11.1"
+      - name: Build installable Android preview
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;35.0.0"
+          gradle -p android assemblePreview lintPreview --stacktrace
+      - name: Verify signature, package and permission boundary
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir package
+          cp android/build/outputs/apk/preview/*.apk package/SummonWorld-preview.apk
+          cd package
+          apk=SummonWorld-preview.apk
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee signature.txt
+          "$tools/aapt" dump badging "$apk" > package.txt
+          grep -F "package: name='com.summonworld.app.preview'" package.txt
+          grep -F "launchable-activity: name='com.summonworld.app.PortalActivity'" package.txt
+          if grep -E "application-debuggable|android.permission.(CAMERA|RECORD_AUDIO|READ_MEDIA|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE)" package.txt; then
+            echo "Unexpected native permissions or debuggable build"
+            exit 1
+          fi
+          sha256sum "$apk" | tee SHA256SUMS
+          git rev-parse HEAD > source-sha.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SummonWorld-Android-preview
+          path: package/
+          if-no-files-found: error
+      - name: Enable hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and test Android offline and recovery UI
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash android/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Android-device-check
+          path: android-evidence/
+          if-no-files-found: ignore
