@@ -121,7 +121,12 @@ test('switching interface language preserves the creation draft and login form f
   await english(page);
   const writes: string[]=[];
   page.on('request', r=>{if(r.url().includes('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.method()+' '+r.url());});
+  // A full page.goto below tears down the current document. Let the anonymous
+  // session read finish so NextAuth does not report a cancelled fetch.
+  const initialSession = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/session');
   await page.goto(BASE+'/app/create');
+  expect((await initialSession).ok()).toBe(true);
+  await (await initialSession).finished();
   await page.getByRole('textbox',{name:'Describe your challenge',exact:true}).fill('My original rules 原始规则 must remain unchanged.');
   await page.getByTestId('sum-lang-zh').click();
   await expect(page.getByRole('textbox',{name:'描述你的挑战',exact:true})).toHaveValue('My original rules 原始规则 must remain unchanged.');
@@ -137,7 +142,10 @@ test('switching interface language preserves the creation draft and login form f
   await page.goto(BASE+'/app/profile');
   await page.getByRole('button',{name:'登录或创建账号'}).click();
   const dialog=page.getByRole('dialog');
+  await expect(dialog.getByLabel('昵称',{exact:true})).toHaveCount(0);
   await dialog.getByLabel('邮箱',{exact:true}).fill('unsubmitted@example.invalid');
+  await dialog.getByRole('button',{name:'第一次来？创建账号'}).click();
+  await expect(dialog.getByLabel('邮箱',{exact:true})).toHaveValue('unsubmitted@example.invalid');
   await dialog.getByLabel('昵称',{exact:true}).fill('Unsubmitted原始昵称');
   await dialog.getByLabel('密码',{exact:true}).fill('not-a-real-account-password');
   await dialog.getByTestId('sum-lang-en').click();

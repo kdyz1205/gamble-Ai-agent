@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { SessionProvider } from "next-auth/react";
 import SceneMobileNav from "../src/components/scene/SceneMobileNav";
 import SceneShell from "../src/components/scene/SceneShell";
 import QuestAppNav from "../src/components/QuestAppNav";
@@ -26,7 +27,15 @@ assert.equal(activeAppDestination("/summons"),"/app/create");
 const bareAppDock = renderToStaticMarkup(createElement(QuestAppNav));
 assert(bareAppDock.includes('aria-label="App navigation"'), "app dock must handle a missing Next pathname during server rendering");
 console.log("PASS mobile app dock tolerates unavailable router context without throwing");
-const composerShell = renderToStaticMarkup(createElement(SceneShell, {activePath:"/summons"} as ComponentProps<typeof SceneShell>, "Quest creation content"));
+const shell = createElement(SceneShell, {activePath:"/summons"} as ComponentProps<typeof SceneShell>, "Quest creation content");
+const renderShell = (session: ComponentProps<typeof SessionProvider>["session"]) =>
+  renderToStaticMarkup(createElement(SessionProvider, { session } as ComponentProps<typeof SessionProvider>, shell));
+const composerShell = renderShell(null);
+assert(composerShell.includes('href="/auth/signin"'), "guest header must expose sign-in");
+const memberShell = renderShell({ user: { id:"fixture", username:"Player", email:"player@example.invalid", credits:0 },
+  expires: new Date(Date.now() + 60_000).toISOString() });
+assert(memberShell.includes('class="sum-scene-account') && !memberShell.includes('href="/auth/signin"'),
+  "a signed-in user must not see another sign-in prompt");
 assert(composerShell.includes('data-testid="scene-transition-shell"'),"composer must keep readable animated content shell");
 assert(composerShell.includes("Quest creation content"),"animated shell must render the real form children");
 console.log("PASS reliable composer retains scene-transition shell with readable children");
