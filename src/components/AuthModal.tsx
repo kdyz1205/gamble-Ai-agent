@@ -6,10 +6,10 @@ import {SumText,SumLanguageSwitch,useSumLanguage} from "@/components/locale/SumL
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { signIn } from "next-auth/react";
+import { getSession, signIn } from "next-auth/react";
 import { createPortal } from "react-dom";
 import PicoFamiliar from "@/components/familiar/PicoFamiliar";
-import { createAuthAttemptController, credentialsSignInSucceeded, safeAuthReturnTo } from "@/lib/auth-client-flow";
+import { createAuthAttemptController, credentialsSignInSucceeded, googleCompletionUrl, isBlockedWebview, matchesLoginSession } from "@/lib/auth-client-flow";
 
 interface Props {
   open: boolean;
@@ -34,7 +34,7 @@ const PINK = "var(--storybook-blush)";
 const ROSE_BG = "#fff0ed";
 const ROSE_TEXT = "#94473E";
 
-export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, initialMode = "register", returnTo, signInError }: Props) {
+export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, initialMode = "login", returnTo, signInError }: Props) {
   const fieldId=useId();
   const uiLanguage=useSumLanguage();
   const t=(text:string)=>interfaceCopy(uiLanguage,text);
@@ -114,30 +114,6 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
     return () => window.removeEventListener("keydown", onEscape);
   }, [open, closeDialog]);
 
-  /**
-   * Detect in-app webviews where Google blocks OAuth ("disallowed_useragent"
-   * — Google's 2022+ policy to prevent OAuth token interception by embedded
-   * browsers). Users who tapped the link from Messages / WeChat / Weibo /
-   * Slack / Instagram / FB Messenger / Line / QQ / TikTok / a QR-code
-   * preview get hit by this. The only real fix is to open the URL in the
-   * actual OS browser.
-   */
-  const isBlockedWebview = (): boolean => {
-    if (typeof navigator === "undefined") return false;
-    const ua = navigator.userAgent || "";
-    // Classic in-app webview signatures
-    if (/FB_IAB|FBAN|FBAV|Instagram|Line\/|MicroMessenger|QQBrowser|Weibo|Twitter|TikTok|Snapchat/i.test(ua)) return true;
-    // A Home Screen web app can lack the Safari token too.
-    if ((navigator as Navigator & { standalone?: boolean }).standalone === true) return false;
-    // iOS WKWebView — an app embeds Safari's engine but without the URL bar
-    // Heuristic: iPhone/iPad + "AppleWebKit" but NO "Safari/" token means webview
-    if (/(iPhone|iPad|iPod)/i.test(ua) && !/Safari\//i.test(ua)) return true;
-    // Android Chrome WebView
-    if (/\bwv\b/.test(ua)) return true;
-    return false;
-  };
-
-
   const handleGoogleLogin = async () => {
     if (!open || nativeApp() || google !== "available") return;
     if (isBlockedWebview()) {
@@ -152,13 +128,20 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
       // NextAuth owns state and PKCE cookies. Do not try to clear them from JS.
       onBeforeRedirect?.();
       const fromAuthPage = window.location.pathname.startsWith("/auth/");
-      const fallback = fromAuthPage ? "/app/today" : `${window.location.pathname}${window.location.search}`;
-      const callbackUrl = safeAuthReturnTo(returnTo ?? fallback, window.location.origin);
+      const fallback = fromAuthPage ? "/app/today" : window.location.href;
+      const callbackUrl = googleCompletionUrl(returnTo ?? fallback, window.location.origin);
       await signIn("google", { callbackUrl }, { prompt: "select_account" });
+      // signIn resolves before navigation finishes. Keep the button locked so
+      // a second tap cannot overwrite state or PKCE ahead of the first return.
+      if (attempts.current(attempt)) closeTimer.current = setTimeout(() => {
+        if (!attempts.current(attempt)) return;
+        attempts.finish(attempt);
+        setLoading(false);
+        setError(t("Google sign-in could not start. Please try again."));
+      }, 15000);
     } catch {
-      if (attempts.current(attempt)) setError("Google sign-in could not start. Please try again.");
-    } finally {
       if (attempts.current(attempt)) {
+        setError(t("Google sign-in could not start. Please try again."));
         attempts.finish(attempt);
         setLoading(false);
       }
@@ -184,15 +167,21 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
     try {
       const res = await signIn("credentials", {
         redirect: false,
-        email,
+        email: email.trim(),
         password,
         username: mode === "register" ? username : undefined,
         action: mode,
       });
       if (!attempts.current(attempt)) return;
       if (!credentialsSignInSucceeded(res)) {
-        setError(res?.error === "CredentialsSignin" ? "Invalid credentials"
-          : res?.error || "Sign-in did not complete. Please try again.");
+        setError(t(res?.error === "CredentialsSignin" ? "Invalid credentials"
+          : res?.error || "Sign-in did not complete. Please try again."));
+        return;
+      }
+      const session = await getSession({ broadcast: false });
+      if (!attempts.current(attempt)) return;
+      if (!matchesLoginSession(session, email)) {
+        setError(t("Sign-in did not complete. Please try again."));
         return;
       }
       setSuccess(true);
@@ -202,8 +191,8 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
         closeDialog();
       }, 900);
       onSuccess();
-    } catch (err) {
-      if (attempts.current(attempt)) setError(err instanceof Error ? err.message : "Something went wrong");
+    } catch {
+      if (attempts.current(attempt)) setError(t("Sign-in did not complete. Please try again."));
     } finally {
       if (attempts.current(attempt)) {
         attempts.finish(attempt);
@@ -426,7 +415,15 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                     {signInError === "OAuthSignin"
                       ? <SumText en="Google sign-in could not start. You are still signed out." zh="无法启动 Google 登录，当前尚未登录。"/>
                       : signInError === "OAuthAccountNotLinked"
-                      ? <SumText en="This email already has an account. Use your original sign-in method." zh="此邮箱已有账号，请使用原来的方式登录。"/>
+                      ? <SumText en="This email already has an account. Sign in with your password, then open Profile → Settings → Connect Google." zh="此邮箱已有账号。先用原密码登录，再到「个人资料 → 设置 → 绑定 Google」。"/>
+                      : signInError === "GoogleEmailUnverified"
+                      ? <SumText en="Verify your email with Google before trying again." zh="请先在 Google 验证邮箱，再重试。"/>
+                      : signInError === "GoogleAccountMismatch"
+                      ? <SumText en="This Google account does not match your signed-in account. Return to Settings and choose the same email." zh="所选 Google 账号和当前账号不一致。请回到设置，选择相同的邮箱。"/>
+                      : signInError === "SessionRequired"
+                      ? <SumText en="Your session was not saved. Allow cookies for this site and retry in the same browser." zh="登录状态未保存。请允许此网站使用 Cookie，并在同一浏览器中重试。"/>
+                      : signInError === "OAuthCallback" || signInError === "Callback"
+                      ? <SumText en="Google sign-in could not finish. Retry here and keep this tab open." zh="Google 登录未完成。请保留当前页面，在这里重新登录。"/>
                       : <SumText en="Sign-in did not finish. Try again or use email." zh="登录未完成，请重试或使用邮箱。"/>}
                   </p>
                 )}
@@ -455,6 +452,9 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                     <label htmlFor={fieldId+"-email"} className="block text-xs font-semibold mb-1.5" style={{ color: NAVY_DIM }}> <SumText en="Email" zh="邮箱"/> </label>
                     <input
                       type="email"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       id={fieldId+"-email"}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
@@ -496,12 +496,13 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                     <label htmlFor={fieldId+"-password"} className="block text-xs font-semibold mb-1.5" style={{ color: NAVY_DIM }}> <SumText en="Password" zh="密码"/> </label>
                     <input
                       type="password"
+                      autoComplete={mode === "register" ? "new-password" : "current-password"}
                       id={fieldId+"-password"}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={t("At least 6 characters")}
                       required
-                      minLength={6}
+                      minLength={mode === "register" ? 6 : undefined}
                       className={inputClass}
                       style={inputStyle}
                     />

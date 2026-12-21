@@ -898,6 +898,7 @@ function PactComposerContent({initialPrompt="",appMode=false,starterChoices=[],i
       </dialog>
       <AuthModal
         open={authOpen}
+        initialMode="register"
         onBeforeRedirect={() => {
           try {
             sessionStorage.setItem(COMPOSER_AUTH_CHECKPOINT, JSON.stringify({

@@ -5,13 +5,13 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import PicoFamiliar from "@/components/familiar/PicoFamiliar";
 import AuthModal from "@/components/AuthModal";
-import { safeAuthReturnTo } from "@/lib/auth-client-flow";
+import { authRetryDestination } from "@/lib/auth-client-flow";
 
 export default function SignInPortal({ callbackUrl, signInError }: { callbackUrl?: string; signInError?: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(true);
   const signedIn = useRef(false);
-  const destination = safeAuthReturnTo(callbackUrl, typeof window === "undefined" ? undefined : window.location.origin);
+  const destination = typeof window === "undefined" ? "/app/today" : authRetryDestination(callbackUrl, window.location.origin);
 
   return (
     <main className="sum-auth-screen" data-testid="sum-auth-signin">

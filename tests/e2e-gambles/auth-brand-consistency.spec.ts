@@ -37,6 +37,40 @@ test.describe("Summoners World entry, auth and recovery", () => {
     expect(attempts).toEqual([]);
   });
 
+  test("mobile guest Sign in opens the returning-user form and keeps registration available", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/today");
+    await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
+    const form = page.getByRole("dialog");
+    await expect(form.getByRole("heading", { name: "Welcome back, Summoner" })).toBeVisible();
+    await expect(form.getByLabel("Nickname")).toHaveCount(0);
+    await expect(form.locator('input[type="password"]')).toHaveAttribute("autocomplete", "current-password");
+    await form.getByRole("button", { name: "New here? Create an account" }).click();
+    await expect(form.getByLabel("Nickname")).toBeVisible();
+  });
+
+  test("a missing callback cookie keeps the Quest destination and explains the retry", async ({ page }) => {
+    const destination = "/app/profile?from=quest&tab=proof#receipt";
+    await page.goto("/auth/complete?" + new URLSearchParams({ returnTo: destination }));
+    const url = new URL(page.url());
+    expect(url.pathname).toBe("/auth/signin");
+    expect(url.searchParams.get("error")).toBe("SessionRequired");
+    expect(url.searchParams.get("callbackUrl")).toBe(destination);
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Your session was not saved");
+    expect((await page.request.get("/api/account/google")).status()).toBe(401);
+  });
+
+  test("callback errors keep the email form usable without automatically retrying Google", async ({ page }) => {
+    const attempts: string[] = [];
+    page.on("request", r => { if (r.url().includes("/api/auth/signin/google")) attempts.push(r.method()); });
+    await page.goto("/auth/signin?error=Callback");
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Google sign-in could not finish");
+    await page.goto("/auth/signin?error=OAuthAccountNotLinked");
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Sign in with your password");
+    await expect(page.getByRole("dialog").getByLabel("Email", { exact:true })).toBeEditable();
+    expect(attempts).toEqual([]);
+  });
+
   test("unavailable Google never sends a preview sign-in attempt or transfers invitation data", async ({ page }) => {
     await page.route("**/api/auth/providers", route => route.fulfill({json:{ credentials:{id:"credentials"} }}));
     await page.goto("/auth/signin?callbackUrl=%2Fjoin%2Fprivate%3Finvite%3Dprivate-test");

@@ -34,7 +34,8 @@ const ERRORS: Record<string, { title: string; detail: string }> = {
 
 export default async function AuthErrorPage({ searchParams }: Props) {
   const query = await searchParams;
-  const entry = (typeof query.error === "string" && ERRORS[query.error]) || ERRORS.Default;
+  const entry = typeof query.error === "string" && Object.hasOwn(ERRORS, query.error)
+    ? ERRORS[query.error] : ERRORS.Default;
 
   return (
     <main className="sum-auth-screen" data-testid="sum-auth-error">

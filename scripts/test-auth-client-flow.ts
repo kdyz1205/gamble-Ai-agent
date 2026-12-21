@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createAuthAttemptController, credentialsSignInSucceeded, safeAuthReturnTo } from "../src/lib/auth-client-flow";
+import { authRetryDestination, createAuthAttemptController, credentialsSignInSucceeded, googleCompletionUrl, matchesLoginSession, safeAuthReturnTo } from "../src/lib/auth-client-flow";
 
 let checks = 0;
 const eq = (actual: unknown, expected: unknown, message: string) => { assert.equal(actual, expected, message); checks++; };
@@ -24,6 +24,17 @@ eq(lifecycle.current(third), true, "New action owns the dialog");
 lifecycle.invalidate();
 eq(lifecycle.current(third), false, "Unmount invalidates last completion");
 const origin = "https://summoner.world";
+const email = "qa@example.invalid";
+for (const missing of [null, {}, { user: { email } }, { user: { id: "abc", email: "different@example.invalid" } }]) {
+  eq(matchesLoginSession(missing, email), false, "No success for a missing or unrelated session");
+}
+eq(matchesLoginSession({ user: { id: "abc", email } }, " QA@example.invalid "), true, "Verified account comparison");
+const invite = "/join/quest?invite=one%2Btwo&tab=proof#first";
+const complete = googleCompletionUrl(invite, origin);
+eq(authRetryDestination(origin + complete, origin), invite, "Retry keeps invitation with multiple parameters and hash");
+eq(authRetryDestination(complete, origin), invite, "Retry accepts relative completion path");
+eq(authRetryDestination("https://example.org" + complete, origin), "/app/today", "Retry ignores third-party completions");
+eq(authRetryDestination("/auth/complete?returnTo=%2F%2Fevil.test", origin), "/app/today", "Nested cross-site return blocked");
 for (const target of [undefined, "", "//evil.example/", "https://evil.example/app/today", "javascript:alert(1)", "/\\evil.example", "/%5c%5cevil.example", "/%2f%2fevil.example", "/auth/signin", "/api/auth/callback/google", "/app\n/today", "https://summoner.world@evil.example/", "https://x:y@summoner.world/app/today", "relative/path"]) {
   eq(safeAuthReturnTo(target, origin), "/app/today", "Unsafe/external/auth-loop destinations are refused");
 }

@@ -1,4 +1,5 @@
 import prisma from "./db";
+import type { Prisma } from "@/generated/prisma/client";
 import { COSTS } from "./credits";
 import {ensureUniversalPico,summonPersistenceEnabled} from "./summons/server-ledger";
 
@@ -12,6 +13,8 @@ export class SignupConflictError extends Error {
 export class OAuthLinkRequiredError extends Error {
   constructor() { super("Sign in with your existing method before linking Google."); this.name = "OAuthLinkRequiredError"; }
 }
+
+export class OAuthAccountMismatchError extends OAuthLinkRequiredError {}
 
 export class OAuthEmailVerificationError extends Error {
   constructor() { super("Google must verify your email before sign-in."); this.name = "OAuthEmailVerificationError"; }
@@ -51,25 +54,46 @@ interface SignupInput {
   };
   /** Server-authenticated current session, never an OAuth profile/client user ID. */
   authenticatedUserId?: string;
+  /** An explicit link request bound to this session and OAuth state. */
+  linkRequested?: boolean;
+}
+
+// Historical credential addresses can contain uppercase letters. Never pick an
+// arbitrary owner if multiple legacy accounts normalize to the same address.
+async function emailOwners(db: Prisma.TransactionClient, email: string) {
+  return db.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM "User" WHERE lower(btrim(email)) = ${email} LIMIT 2
+  `;
+}
+
+export async function findCredentialsUser(address: string) {
+  const email = address.trim();
+  const exact = await prisma.user.findUnique({ where: { email } });
+  if (exact) return exact;
+  const owners = await emailOwners(prisma, email.toLowerCase());
+  if (owners.length !== 1) return null;
+  return prisma.user.findUnique({ where: { id: owners[0].id } });
 }
 
 /** Provision the account, welcome balance, ledger receipt and activity as one commit. */
 export async function provisionSignupUser(input: SignupInput) {
-  if (input.source === "google" && (!input.verifiedGoogleEmail || !input.googleAccount?.providerAccountId)) {
+  const email = input.email.trim().toLowerCase();
+  if (input.source === "google" && (!email || !input.verifiedGoogleEmail || !input.googleAccount?.providerAccountId)) {
     throw new OAuthEmailVerificationError();
   }
+  if (!email) throw new Error("Email is required");
   try {
     return await prisma.$transaction(async (tx) => {
       // Concurrent callbacks for one email must converge on one account/bonus.
       // Username collisions across distinct emails remain guarded by its unique index.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${input.email}, 7121))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${email}, 7121))`;
       // A stable verified provider identity outranks a changed email address.
       const account = input.source === "google" ? await tx.account.findUnique({
         where: { provider_providerAccountId: { provider: "google", providerAccountId: input.googleAccount!.providerAccountId } },
-        include: { user: true },
+        select: { userId: true },
       }) : null;
       if (account) {
-        if (input.authenticatedUserId && input.authenticatedUserId !== account.userId) throw new OAuthLinkRequiredError();
+        if (input.authenticatedUserId && input.authenticatedUserId !== account.userId) throw new OAuthAccountMismatchError();
         return tx.user.update({ where: { id: account.userId }, data: { isOnline: true, lastSeenAt: new Date() } });
       }
       const linkGoogle = async (userId: string) => {
@@ -77,20 +101,24 @@ export async function provisionSignupUser(input: SignupInput) {
           ...input.googleAccount!, userId, type: "oauth", provider: "google",
         } });
       };
-      const existingEmail = await tx.user.findUnique({ where: { email: input.email } });
-      if (existingEmail) {
+      const owners = await emailOwners(tx, email);
+      if (owners.length) {
         if (input.source === "credentials") throw new SignupConflictError("email");
-        const ownedSession = input.authenticatedUserId === existingEmail.id;
-        if (!ownedSession && (existingEmail.passwordHash || !existingEmail.emailVerified)) throw new OAuthLinkRequiredError();
-        if (input.authenticatedUserId && !ownedSession) throw new OAuthLinkRequiredError();
-        await linkGoogle(existingEmail.id);
-        return tx.user.update({ where: { id: existingEmail.id }, data: { isOnline: true, lastSeenAt: new Date() } });
+        if (owners.length !== 1) throw new OAuthLinkRequiredError();
+        const userId = owners[0].id;
+        if (input.authenticatedUserId && input.authenticatedUserId !== userId) throw new OAuthAccountMismatchError();
+        if (!input.authenticatedUserId || !input.linkRequested) throw new OAuthLinkRequiredError();
+        await linkGoogle(userId);
+        return tx.user.update({ where: { id: userId }, data: { isOnline: true, lastSeenAt: new Date() } });
       }
+      // NextAuth checks the existing session after signIn returns. Reject here
+      // before it could leave behind a second user, bonus or activity event.
+      if (input.source === "google" && (input.authenticatedUserId || input.linkRequested)) throw new OAuthAccountMismatchError();
       if (await tx.user.findUnique({ where: { username: input.username }, select: { id: true } })) {
         throw new SignupConflictError("username");
       }
       const user = await tx.user.create({ data: {
-        id: input.id, email: input.email, username: input.username,
+        id: input.id, email, username: input.username,
         passwordHash: input.passwordHash, name: input.name, image: input.image,
         ...(input.source === "google" ? { emailVerified: new Date() } : {}),
         credits: COSTS.SIGNUP_BONUS, isOnline: true,
@@ -115,7 +143,7 @@ export async function provisionSignupUser(input: SignupInput) {
     if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
       // A different email can race for the same username. The failed transaction
       // already rolled back its account/balance/ledger before this public result.
-      const existing = await prisma.user.findUnique({ where: { email: input.email }, select: { id: true } });
+      const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
       throw new SignupConflictError(existing ? "email" : "username");
     }
     throw error;

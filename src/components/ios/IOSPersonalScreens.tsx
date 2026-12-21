@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { signOut, useSession } from "next-auth/react";
 import AuthModal from "@/components/AuthModal";
+import GoogleAccountSetting from "@/components/auth/GoogleAccountSetting";
 import { IosAction, IosArt, IosFrame, IosIcon, IosQuestCard, visuals } from "./IOSAppUI";
 import { InstallApp } from "../InstallApp";
 import AccountDeletion from "./AccountDeletion";
@@ -351,6 +352,7 @@ export function SettingsScreen() {
         zh="仅切换界面文字，不改动 Quest 原文或账号数据。"/></p>
     </section>
     <section className="ios-settings-group"><h2><SumText en="Account & Privacy" zh="账号与隐私"/></h2>
+      {status==="authenticated"&&session?.user?.id&&<GoogleAccountSetting key={session.user.id}/>}
       {accountLinks.map(([en,zh,href,icon])=><Link className="ios-setting ios-setting--link"
         key={href} href={href}>
         <span><IosIcon name={icon}/> {translated(language,en,zh)}</span>

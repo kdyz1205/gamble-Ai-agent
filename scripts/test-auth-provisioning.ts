@@ -1,3 +1,4 @@
+import { authRequest } from "./auth-callback-request";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -8,7 +9,7 @@ import type { User } from "next-auth";
 import bcrypt from "bcryptjs";
 import prisma from "../src/lib/db";
 import { authOptions } from "../src/lib/auth-options";
-import { AUTH_UNAVAILABLE_MESSAGE, OAuthLinkRequiredError } from "../src/lib/auth-provisioning";
+import { AUTH_UNAVAILABLE_MESSAGE } from "../src/lib/auth-provisioning";
 import { COSTS } from "../src/lib/credits";
 
 const provider = authOptions.providers.find((item) => item.id === "credentials");
@@ -33,7 +34,7 @@ async function main() {
     return;
   }
   const target = new URL(process.env.DATABASE_URL ?? "postgresql://missing");
-  assert.ok(["localhost", "127.0.0.1"].includes(target.hostname), "Requires an explicit isolated local database");
+  assert.ok(["localhost", "127.0.0.1"].includes(target.hostname) && target.pathname === "/summoner_verification" && !target.searchParams.has("host"), "Requires an explicit isolated local database");
   const run = randomUUID().replaceAll("-", "");
   const emails: string[] = [];
   const functionName = `auth_signup_failure_${run}`;
@@ -46,11 +47,11 @@ async function main() {
   // Only exercise our post-provider callback contract with fixture identities.
   // No OAuth tokens are invented, no Google endpoint is called, and these tests
   // do not prove third-party OAuth verification or adapter account linking.
-  const google = async (address: string, id: string) => {
+  const google = async (address: string, id: string, expected: true | string = true) => {
     const user: User = { id, email: address, name: "Callback fixture", image: null };
     const profile = { email: address, email_verified: true };
-    const accepted = await signIn({ user, account: { provider: "google", type: "oauth", providerAccountId: id }, profile });
-    assert.equal(accepted, true); return user;
+    const accepted = await authRequest(() => signIn({ user, account: { provider: "google", type: "oauth", providerAccountId: id }, profile }));
+    assert.equal(accepted, expected); return user;
   };
   const counts = async (userId: string) => ({
     bonus: await prisma.creditTx.count({ where: { userId, type: "bonus" } }),
@@ -78,6 +79,7 @@ async function main() {
     assert.equal(bonus.amount, COSTS.SIGNUP_BONUS); assert.equal(bonus.balanceAfter, COSTS.SIGNUP_BONUS);
     assert.equal(bonus.idempotencyKey, `signup:bonus:${row.id}`);
     assert.equal((await authorize({ email: registeredEmail, password }))?.id, row.id);
+    assert.equal((await authorize({ email: " " + registeredEmail.toUpperCase() + " ", password }))?.id, row.id);
     assert.equal(await authorize({ email: registeredEmail, password: "wrong" }), null);
     const jwt = await authOptions.callbacks!.jwt!({ token: {}, user: created, account: null });
     assert.equal(jwt.userId, row.id); assert.equal(jwt.credits, COSTS.SIGNUP_BONUS); assert.equal(jwt.username, username);
@@ -117,7 +119,7 @@ async function main() {
     assert(googleRow.emailVerified instanceof Date); assert.equal(googleRow.credits, COSTS.SIGNUP_BONUS);
     assert.deepEqual(await counts(googleRow.id), { bonus: 1, events: 1 });
     assert.equal((await google(googleEmail, `google_${run}`)).id, googleRow.id);
-    await assert.rejects(() => google(registeredEmail, `unlinked_${run}`), OAuthLinkRequiredError);
+    await google(registeredEmail, `unlinked_${run}`, "/auth/signin?error=OAuthAccountNotLinked");
     assert.equal(await prisma.account.count({ where: { userId: row.id } }), 0);
     assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: row.id } })).passwordHash, row.passwordHash);
     assert.deepEqual(await counts(row.id), { bonus: 1, events: 1 });
