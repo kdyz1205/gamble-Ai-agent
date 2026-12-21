@@ -7,6 +7,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import * as api from "@/lib/api-client";
 import type { ChallengeDetail } from "@/lib/api-client";
 import { readOracleLlmPrefs } from "@/lib/oracle-prefs";
+import { allowNativeProcessing } from "@/lib/native-permissions";
+import { useSumLanguage } from "@/components/locale/SumLanguage";
 import EvidenceUploader from "./EvidenceUploader";
 import ResultReceiptCard from "./ResultReceiptCard";
 import VerdictReviewControls from "./VerdictReviewControls";
@@ -85,6 +87,7 @@ export default function ChallengeVerdictPanel({
   credits: number;
   onCreditsMayChange: () => void;
 }) {
+  const language = useSumLanguage();
   const [challenge, setChallenge] = useState<ChallengeDetail | null>(null);
   const proofRestricted = challenge?.proofAccess === "players_only";
   const [loadErr, setLoadErr] = useState("");
@@ -190,11 +193,13 @@ export default function ChallengeVerdictPanel({
       setVerdictErr(`Need ${cost} credits for ${TIER_LABEL[tier]}. You have ${credits}.`);
       return;
     }
+    const deadlineOnly = deadlineExpired && !bothHaveProofRows;
+    if (!deadlineOnly && !allowNativeProcessing("review", language)) return;
     setBusy(true);
     setVerdictErr("");
     try {
       const prefs = readOracleLlmPrefs();
-      await api.judgeChallenge(challenge.id, tier, {
+      await api.judgeChallenge(challenge.id, tier, deadlineOnly ? { deadlineOnly: true } : {
         providerId: prefs.providerId,
         ...(prefs.model ? { model: prefs.model } : {}),
       });
@@ -214,6 +219,7 @@ export default function ChallengeVerdictPanel({
       setVerdictErr(`Need ${cost} credits for ${TIER_LABEL[tier]}. You have ${credits}.`);
       return;
     }
+    if (!allowNativeProcessing("review", language)) return;
     setBusy(true);
     setVerdictErr("");
     setAsyncHint("");

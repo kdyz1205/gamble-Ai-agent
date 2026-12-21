@@ -116,6 +116,7 @@ test("registered friends stake five credits, submit real text proof, wait deadli
     const judging = creator.page.waitForResponse(response => response.url().includes(`/challenges/${challengeId}/judge`) && response.request().method() === "POST");
     await judgeButton.click();
     const judged = await judging;
+    expect(judged.request().postDataJSON()).toMatchObject({ deadlineOnly: true });
     expect(judged.ok(), await judged.text()).toBe(true);
     const recommendation = await judged.json();
     expect(recommendation.judgment).toMatchObject({ winnerId: creator.id, method: "rules", aiModel: "Deadline rule" });

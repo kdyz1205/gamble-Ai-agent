@@ -40,6 +40,62 @@ test.use({ viewport: { width: 390, height: 844 }, video: "off",
 });
 test.setTimeout(55_000);
 
+test("native duel asks before every file, proof link and referee request", async ({ page }) => {
+  await setup(page);
+  await page.addInitScript(() => Object.defineProperty(window, "Capacitor", {value: {isNativePlatform: () => true}}));
+  let challenge = duel("live", {evidenceType: "photo", evidence: [], judgments: [], deadline: new Date(Date.now()+3600000).toISOString()});
+  const writes: string[] = [];
+  const prompts: string[] = [];
+  let allow = false;
+  page.on("dialog", async dialog => {
+    prompts.push(dialog.message());
+    if (allow) await dialog.accept();
+    else await dialog.dismiss();
+  });
+  await page.route("**/api/**", async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (req.method() === "GET" && path === `/api/challenges/${ID}`) return route.fulfill({ json: { challenge } });
+    if (req.method() === "GET") return route.fallback();
+    writes.push(path);
+    return route.fulfill({ status: 409, json: {error: "No writes for this browser fixture"} });
+  });
+  const url = `${BASE}/challenge/${ID}/versus`;
+  await page.goto(url);
+  const upload = page.getByLabel("Upload proof file");
+  await upload.setInputFiles({name: "proof.jpg", mimeType: "image/jpeg", buffer: Buffer.from("test")});
+  await expect.poll(() => prompts.length).toBe(1);
+  const input = page.getByPlaceholder("https://... video or image URL");
+  const proofUrl = "https://proof.example.invalid/score.png";
+  await input.fill(proofUrl);
+  const submit = page.getByRole("button", {name: "Submit URL", exact: true});
+  await submit.click();
+  await expect(input).toHaveValue(proofUrl);
+  expect(prompts).toHaveLength(2);
+  expect(writes).toEqual([]);
+  allow = true;
+  await submit.click();
+  await expect.poll(() => writes).toEqual([`/api/challenges/${ID}/evidence`]);
+  expect(prompts).toHaveLength(3);
+  allow = false;
+  challenge = duel("judging", {judgments: []});
+  await page.reload();
+  const sync = page.getByRole("button", {name: /^Ask Familiar \(/});
+  const background = page.getByRole("button", {name: /Background Familiar Review/i});
+  await sync.click();
+  await background.click();
+  expect(prompts).toHaveLength(5);
+  expect(writes).toHaveLength(1);
+  allow = true;
+  await background.click();
+  await expect.poll(() => writes.at(-1)).toBe(`/api/challenges/${ID}/judge/async`);
+  await sync.click();
+  await expect.poll(() => writes.at(-1)).toBe(`/api/challenges/${ID}/judge`);
+  expect(writes).toHaveLength(3);
+  expect(prompts).toHaveLength(7);
+  for (const prompt of prompts) expect(prompt).toContain("OpenAI");
+});
+
 test("disputed duel displays proposed result and lets the player accept, without promising credit payout", async ({ page }) => {
   await setup(page);
   let challenge = duel("disputed");
