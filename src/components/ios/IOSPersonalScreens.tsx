@@ -324,6 +324,9 @@ export function SettingsScreen() {
   ] as const;
   return <IosFrame title="Settings" eyebrow="MAKE IT YOUR OWN" back="/app/profile"
     tone={ready&&appearance==="night"?"ios-app--night":""}>
+    {status==="unauthenticated"&&<Link className="ios-primary" href="/auth/signin?callbackUrl=%2Fapp%2Fsettings">
+      <SumText en="Sign in to manage your account" zh="登录并管理账号"/>
+    </Link>}
     <section className="ios-settings-group"><h2><SumText en="Appearance" zh="外观设置"/></h2>
       <div className="ios-setting"><span><IosIcon name="moon"/> <SumText en="Theme" zh="主题"/></span>
         <select aria-label={translated(language,"App theme","应用主题")} value={appearance}

@@ -10,6 +10,17 @@ test.use({
 });
 
 test.describe("Summoners World entry, auth and recovery", () => {
+  test("signed-out Safari visitors can start sign-in directly from the Settings address shown in the app", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/settings");
+    const login = page.getByRole("link", { name: "Sign in to manage your account" });
+    await expect(login).toBeInViewport();
+    await login.click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("callbackUrl")).toBe("/app/settings");
+    await expect(page.locator('input[type="email"]')).toBeVisible();
+  });
+
   test("native Google users can find first-password instructions without opening embedded OAuth", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => {
