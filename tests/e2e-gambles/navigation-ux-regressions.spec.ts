@@ -40,12 +40,18 @@ for(const width of [320,390])test(`site and legacy headers preserve brand and ac
   await page.setViewportSize({width,height:844});
   for(const route of ['/me','/enter']){
     await page.goto(BASE+route);
+    // The account link appears after the session check and changes the compact header layout.
+    const account=page.locator('.quest-hud .sum-scene-account');
+    await expect(account).toBeVisible();
     const brand=page.locator('.sum-scene-brand-compact');await expect(brand).toBeVisible();await expect(brand).toHaveText('SUM');
     const bounds=await brand.evaluate(el=>({visible:el.clientWidth,content:el.scrollWidth,overflow:document.documentElement.scrollWidth-innerWidth}));
     expect(bounds.content).toBeLessThanOrEqual(bounds.visible);expect(bounds.overflow).toBeLessThanOrEqual(1);
     const action=page.locator('.quest-hud .sum-world-button');
     expect(await action.evaluate(el=>{const r=el.getBoundingClientRect();return r.right<=innerWidth&&r.left>=0&&r.height>=44;})).toBe(true);
     await page.getByTestId('sum-lang-zh').click();await expect(brand).toHaveText('SUM');
+    await expect(account).toHaveText('登录');
+    await expect(brand).toBeVisible();
+    await expect(action).toBeInViewport({ratio:1});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
   }
 });

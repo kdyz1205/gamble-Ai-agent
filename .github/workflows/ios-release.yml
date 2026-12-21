@@ -372,10 +372,13 @@ jobs:
             echo "Simulator stage $1" >&2
             python3 - "$@" <<'PY'
           import subprocess,sys
+          # A cold first launch on hosted macOS can exhaust the normal 90 s
+          # command limit. Keep one launch and the independent screen check.
+          limit = 180 if sys.argv[1] == "launch" else 90
           try:
-              subprocess.run(["xcrun","simctl",*sys.argv[1:]],check=True,timeout=90)
+              subprocess.run(["xcrun","simctl",*sys.argv[1:]],check=True,timeout=limit)
           except subprocess.TimeoutExpired:
-              print("IOS_SIMULATOR_TIMEOUT",sys.argv[1],file=sys.stderr)
+              print("IOS_SIMULATOR_TIMEOUT",sys.argv[1],limit,file=sys.stderr)
               sys.exit(124)
           PY
           }
