@@ -16,7 +16,7 @@ export default function SignInPortal({ callbackUrl, signInError }: { callbackUrl
   return (
     <main className="sum-auth-screen" data-testid="sum-auth-signin">
       <div className="sum-auth-background-glow" aria-hidden="true" />
-      <div className="sum-auth-recovery">
+      {!open && <div className="sum-auth-recovery">
         <Link href="/" className="sum-auth-brand" aria-label="Summoners World home">
           <PicoFamiliar className="h-11 w-11" mood="guide" />
           <span><strong>Summoner.world</strong><small>SUMMONERS WORLD</small></span>
@@ -27,7 +27,7 @@ export default function SignInPortal({ callbackUrl, signInError }: { callbackUrl
         <p>Sign in to keep your Familiars, quests and progress together.</p>
         <button className="sum-auth-primary-action" type="button" onClick={() => setOpen(true)}>Open sign-in portal</button>
         <Link className="sum-auth-secondary-action" href="/">Explore the world</Link>
-      </div>
+      </div>}
       <AuthModal
         open={open}
         initialMode="login"

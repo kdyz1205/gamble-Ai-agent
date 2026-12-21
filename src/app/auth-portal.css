@@ -15,12 +15,12 @@
 .auth-portal .sum-auth-close {
   position: absolute;
   z-index: 30;
-  top: -6px;
-  right: -7px;
+  top: 16px;
+  right: 18px;
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   border: 1px solid rgba(110, 132, 111, .22);
   background: rgba(255, 255, 255, .76);
@@ -97,7 +97,7 @@
 @media (max-width: 430px) {
   .sum-auth-recovery { padding: 23px 18px 25px; border-radius: 23px; }
   .sum-auth-recovery__pico { margin-top: 8px; }
-  .auth-portal .sum-auth-close { top: -6px; right: -4px; }
+  .auth-portal .sum-auth-close { top: 12px; right: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .auth-portal *, .sum-auth-screen * { scroll-behavior: auto !important; }

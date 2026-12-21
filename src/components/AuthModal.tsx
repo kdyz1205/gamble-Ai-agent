@@ -6,7 +6,7 @@ import {SumText,SumLanguageSwitch,useSumLanguage} from "@/components/locale/SumL
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { getSession, signIn } from "next-auth/react";
+import { getSession, signIn, useSession } from "next-auth/react";
 import { createPortal } from "react-dom";
 import PicoFamiliar from "@/components/familiar/PicoFamiliar";
 import { createAuthAttemptController, credentialsSignInSucceeded, googleCompletionUrl, isBlockedWebview, matchesLoginSession } from "@/lib/auth-client-flow";
@@ -36,6 +36,7 @@ const ROSE_TEXT = "#94473E";
 
 export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, initialMode = "login", returnTo, signInError }: Props) {
   const fieldId=useId();
+  const { data: existingSession } = useSession();
   const uiLanguage=useSumLanguage();
   const t=(text:string)=>interfaceCopy(uiLanguage,text);
   const [mode, setMode] = useState<"login" | "register">(initialMode);
@@ -167,6 +168,10 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
     try {
       const res = await signIn("credentials", {
         redirect: false,
+        // NextAuth parses ?error from its returned URL, even on a successful
+        // login. Never pass through the previous Google error or Quest params.
+        // The caller handles navigation after verifying the actual session.
+        callbackUrl: "/app/today",
         email: email.trim(),
         password,
         username: mode === "register" ? username : undefined,
@@ -202,7 +207,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
   };
 
   const inputClass =
-    "w-full px-4 py-3 text-sm font-medium bg-white placeholder:text-slate-400 placeholder:font-normal focus:outline-none transition-colors";
+    "w-full px-4 py-3 text-base sm:text-sm font-medium bg-white placeholder:text-slate-400 placeholder:font-normal focus:outline-none transition-colors";
   const inputStyle: React.CSSProperties = {
     color: NAVY,
     borderRadius: "16px",
@@ -251,17 +256,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
               aria-modal="true"
               aria-labelledby="summon-auth-title"
             >
-              {/* Floating candy orbs in card bg */}
-              <div
-                className="absolute -top-6 -right-6 w-28 h-28 rounded-full opacity-60 pointer-events-none"
-                style={{ background: PINK, filter: "blur(24px)" }}
-              />
-              <div
-                className="absolute -bottom-8 -left-6 w-32 h-32 rounded-full opacity-50 pointer-events-none"
-                style={{ background: PEACH, filter: "blur(26px)" }}
-              />
-
-              <div className="relative p-6 sm:p-7">
+              <div className="relative p-6 pt-3 sm:p-7 sm:pt-4">
                 <button type="button" className="sum-auth-close" aria-label={t("Close sign-in")} onClick={closeDialog}>×</button>
                 <div className="sum-auth-language"><SumLanguageSwitch surface="auth"/></div>
                 {/* Success overlay */}
@@ -296,7 +291,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                 </AnimatePresence>
 
                 {/* Header */}
-                <div className="text-center mb-6">
+                <div className="text-center mb-5">
                   <motion.div
                     className="inline-flex w-16 h-16 rounded-full items-center justify-center mb-3"
                     style={{
@@ -332,6 +327,12 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                   </AnimatePresence>
                 </div>
 
+                {existingSession?.user?.id && !loading && !success && (
+                  <button type="button" onClick={onSuccess} className="mb-4 w-full rounded-full px-3 py-3 text-sm font-bold"
+                    style={{ background: MINT, color: MINT_TEXT }}>
+                    <SumText en="Continue as" zh="继续使用当前账号"/> {existingSession.user.username || existingSession.user.name}
+                  </button>
+                )}
                 {/* In-app webview warning — Google blocks OAuth here.
                     Appears only when the user tapped the link from Messages /
                     WeChat / Slack / Instagram / similar embedded browsers. */}
@@ -500,7 +501,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                       id={fieldId+"-password"}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={t("At least 6 characters")}
+                      placeholder={mode === "register" ? t("At least 6 characters") : t("Password")}
                       required
                       minLength={mode === "register" ? 6 : undefined}
                       className={inputClass}

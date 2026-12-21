@@ -38,6 +38,11 @@ test.describe("Summoners World entry, auth and recovery", () => {
   });
 
   test("mobile guest Sign in opens the returning-user form and keeps registration available", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.goto("/enter");
+    await expect(page.locator(".sum-scene-account")).toHaveAttribute("href", "/auth/signin");
+    await expect(page.locator(".sum-scene-account")).toBeInViewport();
+    expect(await page.locator(".quest-hud").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/today");
     await page.getByRole("button", { name: "Sign in", exact: true }).first().click();

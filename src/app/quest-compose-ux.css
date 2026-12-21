@@ -51,6 +51,11 @@
  .quest-hud .sum-language-switch{padding:2px;}
  .quest-hud .sum-language-switch button{min-width:32px;min-height:36px;padding-inline:5px;}
 }
+@media(max-width:370px){
+ .quest-hud:has(.sum-scene-account) .sum-scene-brand>span,
+ .quest-hud:has(.sum-scene-account) .sum-world-button>svg{display:none;}
+ .quest-hud .sum-scene-account{font-size:11px;}
+}
 
 /* A cancellable permission request must not squeeze primary actions on 320px screens. */
 .quest-composer__actions:has(.quest-voice-cancel){flex-wrap:wrap;}
