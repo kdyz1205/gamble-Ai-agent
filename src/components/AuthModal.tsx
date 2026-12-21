@@ -351,6 +351,18 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                   </div>
                 )}
 
+                {native && mode === "login" && (
+                  <details data-testid="native-password-help" className="mb-4 rounded-2xl bg-white px-4 text-sm leading-relaxed" style={{ color: NAVY }}>
+                    <summary className="cursor-pointer py-3 font-semibold">
+                      <SumText en="Usually sign in with Google?" zh="平时用 Google 登录？"/>
+                    </summary>
+                    <p className="pb-3" style={{ color: NAVY_DIM }}>
+                      <SumText en="In Safari, open summoner.world/app/settings and sign in with Google. Set a Summon password, then use it here with the same email."
+                        zh="用 Safari 打开 summoner.world/app/settings，使用 Google 登录并设置 Summon 密码。回到这里，用同一邮箱和新密码登录。"/>
+                    </p>
+                  </details>
+                )}
+
                 {!native && googleUnavailable && (
                   <div data-testid="google-unavailable" className="mb-4 text-center text-sm leading-relaxed" style={{color:NAVY}}>
                     {preview ? <>

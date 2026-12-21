@@ -10,6 +10,20 @@ test.use({
 });
 
 test.describe("Summoners World entry, auth and recovery", () => {
+  test("native Google users can find first-password instructions without opening embedded OAuth", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      Object.assign(window, { Capacitor: { isNativePlatform: () => true } });
+    });
+    await page.goto("/auth/signin");
+    const help = page.getByTestId("native-password-help");
+    await help.locator("summary").click();
+    await expect(help.locator("p")).toContainText("summoner.world/app/settings");
+    await expect(page.getByRole("button", { name: "Continue with Google" })).toHaveCount(0);
+    await expect(page.locator('input[type="email"]')).toBeVisible();
+    await expect(page.locator('input[type="password"]')).toBeVisible();
+  });
+
   test("landing page exposes a consistent sign-in portal", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/enter");

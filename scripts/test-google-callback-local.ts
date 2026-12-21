@@ -81,13 +81,14 @@ async function main() {
   });
   const app = await listen(async (req, res) => {
     const url = new URL(req.url!, app.origin);
-    const complete = url.pathname === "/auth/complete";
-    assert(complete || url.pathname.startsWith("/api/auth/"));
+    const nextAuth = url.pathname.startsWith("/api/auth/");
+    const endpoint = nextAuth ? auth : routes.get(url.pathname);
+    assert(endpoint);
     const request = new NextRequest(url, {
       headers: req.headers as Record<string, string>, method: req.method, body: req.method === "POST" ? await body(req) : undefined,
     });
-    const result = await (complete ? finish : auth).handle(request, {
-      params: complete ? undefined : { nextauth: url.pathname.slice(10).split("/") },
+    const result = await endpoint.handle(request, {
+      params: nextAuth ? { nextauth: url.pathname.slice(10).split("/") } : undefined,
       sharedContext: { buildId: "test", deploymentId: "test" },
       previewProps: { previewModeId: "", previewModeSigningKey: "", previewModeEncryptionKey: "" },
       renderOpts: { ...authRenderOpts },
@@ -103,11 +104,18 @@ async function main() {
   google.wellKnown = issuer.origin + "/.well-known/openid-configuration";
   const handlers = await import("../src/app/api/auth/[...nextauth]/route");
   const auth = route("/api/auth/[...nextauth]", handlers as AppRouteUserlandModule);
-  const finish = route("/auth/complete", { ...await import("../src/app/auth/complete/route"), generateStaticParams: undefined });
+  const routes = new Map([
+    ["/auth/complete", route("/auth/complete", { ...await import("../src/app/auth/complete/route"), generateStaticParams: undefined })],
+    ["/api/account/deletion", route("/api/account/deletion", { ...await import("../src/app/api/account/deletion/route"), generateStaticParams: undefined })],
+    ["/api/account/google", route("/api/account/google", { ...await import("../src/app/api/account/google/route"), generateStaticParams: undefined })],
+    ["/api/account/password", route("/api/account/password", { ...await import("../src/app/api/account/password/route"), generateStaticParams: undefined })],
+  ]);
   const { prisma } = await import("../src/lib/db");
   const web = await request.newContext({ baseURL: app.origin, maxRedirects: 0 });
   const destination = "/app/today?questId=local&tab=proof";
   const callbackUrl = app.origin + googleCompletionUrl(destination, app.origin);
+  // NextRequest canonicalizes the loopback address to localhost.
+  const headers = { Origin: new NextRequest(app.origin).nextUrl.origin };
   const form = async () => ({ csrfToken: (await (await web.get("/api/auth/csrf")).json()).csrfToken, callbackUrl, json: "true" });
   const session = async () => (await (await web.get("/api/auth/session")).json()).user;
   const logout = async () => {
@@ -144,6 +152,56 @@ async function main() {
     assert.equal(await prisma.account.count({ where: { userId: owner.id, providerAccountId: identity.sub } }), 1);
     assert.equal(await prisma.creditTx.count({ where: { userId: owner.id, type: "bonus" } }), 1);
     console.log("PASS fresh and returning Google profile via local OIDC, PKCE, session, quest redirect, one account and one bonus");
+    const password = randomUUID();
+    const passwordPath = "/api/account/password";
+    const setup = async () => (await web.get("/api/account/google")).json();
+    const save = (value: string = password, email = owner.email) =>
+      web.post(passwordPath, { headers, data: { email, password: value } });
+    const details = await setup();
+    assert.equal(details.email, owner.email);
+    assert.equal(details.canSetPassword, true);
+    assert.equal(details.recentGoogle, true);
+    assert.equal(first.googleSubject, undefined);
+    assert.equal((await save("hello    world")).status(), 400);
+    assert.equal((await save("界".repeat(25))).status(), 400);
+    assert.equal((await save(password, "different@example.invalid")).status(), 409);
+    assert.equal((await web.post(passwordPath, {
+      headers: { Origin: "https://other.invalid" }, data: { password, email: owner.email },
+    })).status(), 403);
+    const now = Date.now;
+    try {
+      Date.now = () => now() + 301_000;
+      const csrf = await form();
+      await web.post("/api/auth/session", { data: { csrfToken: csrf.csrfToken, data: { googleVerifiedAt: Date.now() } } });
+      assert.equal((await setup()).recentGoogle, false);
+      assert.equal((await save()).status(), 403);
+    } finally { Date.now = now; }
+    const original = identity;
+    identity = { ...original, sub: randomUUID() };
+    assert.equal(await login(true), "/auth/signin?error=GoogleAccountMismatch");
+    assert.equal(await prisma.account.count({ where: { userId: owner.id } }), 1);
+    identity = original;
+    assert.equal(await login(true), destination);
+    const results = await Promise.all([save(), save()]);
+    assert.deepEqual(results.map(r => r.status()).sort(), [200, 409]);
+    assert.equal((await save(randomUUID())).status(), 409);
+    assert.equal((await setup()).canSetPassword, false);
+    assert.equal(await prisma.auditLog.count({ where: { actorUserId: owner.id, action: "account.password_added" } }), 1);
+    const mobile = await request.newContext({ baseURL: app.origin, maxRedirects: 0 });
+    try {
+      assert.equal((await mobile.post(passwordPath, { headers, data: { password, email: owner.email } })).status(), 401);
+      const csrfToken = (await (await mobile.get("/api/auth/csrf")).json()).csrfToken;
+      const credentials = await mobile.post("/api/auth/callback/credentials", { form: {
+        csrfToken, email: owner.email, password, action: "login", callbackUrl: app.origin + "/app/today", json: "true",
+      } });
+      assert.equal(credentials.status(), 200);
+      const signedIn = (await (await mobile.get("/api/auth/session")).json()).user;
+      assert.equal(signedIn.id, owner.id);
+      assert.equal(signedIn.credits, owner.credits);
+      assert.equal((await mobile.post(passwordPath, { headers, data: { password, email: owner.email } })).status(), 403);
+      assert.equal(await prisma.creditTx.count({ where: { userId: owner.id, type: "bonus" } }), 1);
+    } finally { await mobile.dispose(); }
+    console.log("PASS recent verified Google sets one first password, rejects stale, mismatched and duplicate requests, independent credentials login retains original ID and bonus");
     identity = profile("other");
     assert.equal(await login(), "/auth/signin?error=GoogleAccountMismatch");
     assert.equal(await prisma.user.count({ where: { email: identity.email } }), 0);
@@ -180,6 +238,29 @@ async function main() {
     assert.equal(await links(), 1);
     assert.equal(codes.size, 0);
     console.log("PASS implicit credential link refused, explicit owner link and subsequent Google login retain same account and bonus");
+
+    const deletion = "/api/account/deletion";
+    const pending = await web.post(deletion, { headers, data: { action: "request", confirm: "DELETE", revision: null } });
+    assert.equal(pending.status(), 202);
+    assert.equal((await session()).id, credential.id);
+    const revision = (await pending.json()).revision;
+    assert.equal((await web.post(deletion, { headers, data: { action: "withdraw", revision } })).status(), 200);
+    assert.equal((await session()).id, credential.id);
+    const saved = await web.storageState();
+    const stale = await request.newContext({ baseURL: app.origin, storageState: saved });
+    try {
+      // Isolated local fixture only. Keep ledger rows while removing the login identity.
+      await prisma.user.update({ where: { id: credential.id }, data: {
+        email: randomUUID() + "@example.invalid", passwordHash: null, accounts: { deleteMany: {} },
+      } });
+      assert.equal((await stale.get(deletion)).status(), 401);
+      assert.equal((await stale.post(deletion, { headers, data: { action: "request", confirm: "DELETE", revision: null } })).status(), 401);
+      assert.equal(await session(), undefined);
+      assert(!(await web.storageState()).cookies.some(c => c.name.endsWith("session-token")));
+      assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: credential.id } })).credits, credential.credits);
+      assert.equal(await prisma.auditLog.count({ where: { actorUserId: credential.id, action: "account.deletion_requested" } }), 1);
+      console.log("PASS pending and withdrawn requests retain access, removed identity cannot read or write using retained cookies");
+    } finally { await stale.dispose(); }
   } finally {
     await web.dispose();
     await prisma.$disconnect();

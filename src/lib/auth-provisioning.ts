@@ -108,6 +108,11 @@ export async function provisionSignupUser(input: SignupInput) {
         const userId = owners[0].id;
         if (input.authenticatedUserId && input.authenticatedUserId !== userId) throw new OAuthAccountMismatchError();
         if (!input.authenticatedUserId || !input.linkRequested) throw new OAuthLinkRequiredError();
+        // A re-verification must match the existing Google subject. A different
+        // subject with a recycled email cannot become a second login method.
+        if (await tx.account.findFirst({ where: { userId, provider: "google" }, select: { id: true } })) {
+          throw new OAuthAccountMismatchError();
+        }
         await linkGoogle(userId);
         return tx.user.update({ where: { id: userId }, data: { isOnline: true, lastSeenAt: new Date() } });
       }

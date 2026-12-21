@@ -96,36 +96,38 @@ export const authOptions: NextAuthOptions = {
         throw error;
       });
     },
-    async jwt({ token, user, trigger }) {
+    async jwt({ token, user, account, profile }) {
       return authErrorBoundary("jwt", async () => {
+        const id = user?.id ?? token.userId;
+        const email = user?.email ?? token.email;
+        if (!id || typeof id !== "string" || !email || typeof email !== "string" || (token.sub && token.sub !== id)) {
+          throw new Error("Invalid session identity");
+        }
+        // A retained cookie must stop working after an identity is removed,
+        // including on ordinary reads and client-initiated session updates.
+        const owner = await prisma.user.findUnique({
+          where: { id },
+          select: { email: true, username: true, credits: true, image: true },
+        });
+        if (!owner || owner.email.trim().toLowerCase() !== email.trim().toLowerCase()) {
+          // NextAuth v4 clears the cookie on rejection. Returning an empty JWT
+          // would still populate the session from the previously decoded user.
+          throw new Error("Session identity changed");
+        }
+        token.userId = id;
+        token.email = owner.email;
+        token.username = owner.username;
+        token.credits = owner.credits;
+        token.picture = owner.image;
         if (user) {
-          token.userId = user.id;
-          // Snapshot the fields we show in the header — now cached in the JWT so
-          // every request doesn't need a DB round-trip just to render credits.
-          const db = await prisma.user.findUnique({
-            where: { id: user.id },
-            select: { username: true, credits: true, image: true },
-          });
-          if (db) {
-            token.username = db.username;
-            token.credits = db.credits;
-            if (db.image) token.image = db.image;
-          }
-          token.cachedAt = Date.now();
-        } else if (trigger === "update") {
-          // `useSession().update()` from the client (e.g. after a top-up or a
-          // win) forces a fresh DB read so the UI shows current credits.
-          if (token.userId) {
-            const db = await prisma.user.findUnique({
-              where: { id: token.userId as string },
-              select: { username: true, credits: true, image: true },
-            });
-            if (db) {
-              token.username = db.username;
-              token.credits = db.credits;
-              if (db.image) token.image = db.image;
-              token.cachedAt = Date.now();
-            }
+          // Only an actual verified Google callback can start this clock.
+          // Cookie renewal and useSession().update() must never extend it.
+          delete token.googleVerifiedAt;
+          delete token.googleSubject;
+          if (account?.provider === "google" && profile && "email_verified" in profile &&
+              profile.email_verified === true && profile.email?.trim().toLowerCase() === owner.email.trim().toLowerCase()) {
+            token.googleVerifiedAt = Date.now();
+            token.googleSubject = account.providerAccountId;
           }
         }
         return token;
@@ -133,18 +135,11 @@ export const authOptions: NextAuthOptions = {
     },
     async session({ session, token }) {
       if (session.user && token.userId) {
-        (session.user as { id?: string }).id = token.userId as string;
-        // Read from JWT token (zero DB queries) — massive hot-path win.
-        // Previously this was a DB roundtrip on every page / every
-        // useSession() call. At millions of users that was our biggest DB
-        // load. The JWT is refreshed by trigger="update" when we actually
-        // mutate credits / username / avatar.
-        const username = (token as { username?: string }).username;
-        const credits = (token as { credits?: number }).credits;
-        const image = (token as { image?: string }).image;
-        if (username !== undefined) (session.user as { username?: string }).username = username;
-        if (credits !== undefined) (session.user as { credits?: number }).credits = credits;
-        if (image) session.user.image = image;
+        session.user.id = token.userId;
+        if (typeof token.email === "string") session.user.email = token.email;
+        if (typeof token.username === "string") session.user.username = token.username;
+        if (typeof token.credits === "number") session.user.credits = token.credits;
+        session.user.image = token.picture ?? null;
       }
       return session;
     },
