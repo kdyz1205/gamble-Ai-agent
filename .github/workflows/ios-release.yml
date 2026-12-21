@@ -1,6 +1,12 @@
 name: iOS Native Verification and Export
 
 on:
+  # Create a protected lightweight tag at the current mobile branch tip.
+  # The suffix must be the full commit SHA. Ordinary branch pushes do not sign.
+  push:
+    tags:
+      - 'summon-ios-preview-*'
+      - 'summon-ios-production-*'
   pull_request:
     paths:
       - "ios/**"
@@ -61,15 +67,90 @@ jobs:
   unsigned-ios-archive:
     name: Build actual unsigned iOS app archive
     runs-on: macos-15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      target: ${{ steps.release.outputs.target }}
+      url: ${{ steps.release.outputs.url }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: "npm"
+      - name: Authorize iOS release source before requesting a signing environment
+        id: release
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREATED: ${{ github.event.created }}
+          DELETED: ${{ github.event.deleted }}
+          AFTER_SHA: ${{ github.event.after }}
+          TARGET: ${{ inputs.app_target }}
+          PREVIEW_URL: ${{ inputs.preview_url }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {appendFileSync} from 'node:fs';
+          const e = process.env;
+          const branch = 'codex/summoner-mobile-app-20261220';
+          const preview = 'https://stubborn-git-codex-summoner-mobile-ap-960f07-kdyz1205s-projects.vercel.app/app';
+          assert.equal(e.GITHUB_REPOSITORY, 'kdyz1205/gamble-Ai-agent');
+          assert.equal(e.GITHUB_REPOSITORY_ID, '1196938128');
+          assert.equal(e.GITHUB_ACTOR_ID, '222716559');
+          assert.equal(e.GITHUB_ACTOR, 'kdyz1205');
+          assert.equal(e.GITHUB_TRIGGERING_ACTOR, e.GITHUB_ACTOR);
+          assert.equal(e.GITHUB_REF_PROTECTED, 'true', 'Protect the release ref before signing');
+          assert.match(e.GITHUB_SHA, /^[0-9a-f]{40}$/);
+          let target = e.TARGET;
+          if (e.GITHUB_EVENT_NAME === 'push') {
+            assert.equal(e.CREATED, 'true');
+            assert.equal(e.DELETED, 'false');
+            assert.equal(e.AFTER_SHA, e.GITHUB_SHA);
+            const match = /^refs\/tags\/summon-ios-(preview|production)-([a-f0-9]{40})$/.exec(e.GITHUB_REF);
+            assert.equal(match?.[2], e.GITHUB_SHA, 'Tag must name the exact release commit');
+            target = match[1];
+          } else {
+            assert.equal(e.GITHUB_EVENT_NAME, 'workflow_dispatch');
+            assert.equal(e.GITHUB_REF, 'refs/heads/' + branch);
+            assert.ok(['preview','production'].includes(target));
+            if (e.PREVIEW_URL) assert.ok(target === 'preview' && e.PREVIEW_URL === preview);
+          }
+          const read = async path => {
+            const result = await fetch('https://api.github.com/repos/' + e.GITHUB_REPOSITORY + path, {
+              headers: {Authorization: 'Bearer ' + e.GH_TOKEN}, redirect: 'error', signal: AbortSignal.timeout(15000)
+            });
+            assert.equal(result.status, 200, 'Cannot verify ' + path);
+            return result.json();
+          };
+          const tip = await read('/git/ref/heads/' + branch);
+          assert.equal(tip.object.sha, e.GITHUB_SHA, 'Release must match the current mobile branch');
+          if (e.GITHUB_EVENT_NAME === 'push') {
+            const tag = await read('/git/ref/' + e.GITHUB_REF.slice(5));
+            assert.equal(tag.object.type, 'commit', 'Use a lightweight release tag');
+            assert.equal(tag.object.sha, e.GITHUB_SHA);
+          }
+          const path = '/environments/Summon-iOS-Release';
+          const env = await read(path);
+          assert.equal(env.deployment_branch_policy?.custom_branch_policies, true, 'Restrict the signing environment');
+          const policies = await read(path + '/deployment-branch-policies');
+          assert.equal(policies.total_count, policies.branch_policies.length);
+          assert.ok(policies.total_count > 0 && policies.branch_policies.every(rule =>
+            rule.type === 'branch' ? rule.name === branch :
+            rule.type === 'tag' && ['summon-ios-preview-*','summon-ios-production-*'].includes(rule.name)
+          ), 'Unexpected signing environment access');
+          const required = e.GITHUB_EVENT_NAME === 'push' ? 'summon-ios-' + target + '-*' : branch;
+          assert.ok(policies.branch_policies.some(rule => rule.name === required), 'Missing environment rule for release ref');
+          const url = target === 'production' ? 'https://summoner.world/app' : preview;
+          appendFileSync(e.GITHUB_OUTPUT, 'target=' + target + '\nurl=' + url + '\n');
+          JS
       - name: Install dependencies
         run: npm ci
       - name: Verify native bundle before signing
@@ -85,6 +166,7 @@ jobs:
           node scripts/test-ios-target.cjs
           bash -n scripts/ios-upload.sh
           node --test scripts/test-ios-upload.cjs
+          node --test scripts/test-ios-release-entry.cjs
           node scripts/test-ios-bundle.cjs
           npm run ios:doctor
           test -f ios/App/App/public/index.html
@@ -117,25 +199,30 @@ jobs:
     name: Signed iOS export for TestFlight review
     runs-on: macos-15
     timeout-minutes: 65
-    if: github.event_name == 'workflow_dispatch'
+    if: >-
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push') &&
+      github.repository_id == '1196938128' && github.actor_id == '222716559' &&
+      github.triggering_actor == 'kdyz1205' && github.ref_protected &&
+      needs.unsigned-ios-archive.outputs.target != ''
     needs: unsigned-ios-archive
-    environment: ${{ inputs.app_target == 'production' && 'Production' || 'Preview' }}
+    environment: Summon-iOS-Release
+    permissions:
+      contents: read
     concurrency:
       group: ios-app-store-connect
       cancel-in-progress: false
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-      SUM_IOS_TARGET: ${{ inputs.app_target }}
-      SUM_IOS_APP_URL: ${{ inputs.app_target == 'production' && 'https://summoner.world/app' || inputs.preview_url }}
+      SUM_IOS_TARGET: ${{ needs.unsigned-ios-archive.outputs.target }}
+      SUM_IOS_APP_URL: ${{ needs.unsigned-ios-archive.outputs.url }}
       SUM_IOS_BUILD_NUMBER: ${{ inputs.build_number }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-          cache: "npm"
       - name: Prepare app before making Apple credentials available
         if: inputs.status_only != true
         shell: bash
@@ -143,6 +230,13 @@ jobs:
           set -euo pipefail
           xcrun --sdk iphoneos --show-sdk-version | grep -E '^26\.'
           bash scripts/ios-upload.sh --prepare
+      - name: Reject moved release sources after build and review
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ref in refs/heads/codex/summoner-mobile-app-20261220 "$GITHUB_REF"; do
+            test "$(git ls-remote --exit-code https://github.com/kdyz1205/gamble-Ai-agent.git "$ref" | cut -f1)" = "$GITHUB_SHA"
+          done
       - name: Validate signed IPA and confirm Apple build processing
         shell: bash
         env:
@@ -150,8 +244,14 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bash scripts/ios-upload.sh ${{ inputs.status_only && '--status' || '--sign-prepared' }}
-      - uses: actions/upload-artifact@v4
+        run: |
+          set -euo pipefail
+          : "${APP_STORE_CONNECT_API_KEY_BASE64:?Missing App Store Connect key}"
+          : "${APP_STORE_CONNECT_KEY_ID:?Missing App Store Connect key ID}"
+          : "${APP_STORE_CONNECT_ISSUER_ID:?Missing App Store Connect issuer}"
+          : "${APPLE_TEAM_ID:?Missing Apple team}"
+          bash scripts/ios-upload.sh ${{ inputs.status_only && '--status' || '--sign-prepared' }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: SummonWorld-Apple-Processing

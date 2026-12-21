@@ -79,6 +79,19 @@ async function inspect(get, version, number) {
   return {appId:app.id,buildId:build.id,state};
 }
 
+// Processing and internal testing eligibility are separate Apple decisions.
+// An eligible build still needs a specific tester assignment and installation.
+const eligible = ["READY_FOR_BETA_TESTING","IN_BETA_TESTING"];
+const blocked = ["EXPIRED","PROCESSING_EXCEPTION","MISSING_EXPORT_COMPLIANCE","IN_EXPORT_COMPLIANCE_REVIEW"];
+async function inspectTestFlight(get, build) {
+  if(build.state!=="VALID")return build;
+  const {data}=await get("/v1/builds/"+encodeURIComponent(build.buildId)+"/buildBetaDetail");
+  assert.equal(data?.type,"buildBetaDetails","Apple beta details are missing");
+  const internalBuildState=data.attributes?.internalBuildState;
+  assert.ok([...eligible,...blocked,"PROCESSING"].includes(internalBuildState),"Unknown TestFlight state");
+  return {...build,internalBuildState};
+}
+
 async function waitForProcessing(check, record, attempts = 60, delay = ms=>new Promise(r=>setTimeout(r,ms))) {
   for(let i=0;i<attempts;i++){
     let result;
@@ -88,7 +101,8 @@ async function waitForProcessing(check, record, attempts = 60, delay = ms=>new P
       result={state:"READ_RETRY"};
     }
     record(result);
-    if(result.state==="VALID")return;
+    if(result.state==="VALID" && eligible.includes(result.internalBuildState))return;
+    if(blocked.includes(result.internalBuildState))throw new Error("TestFlight unavailable: "+result.internalBuildState+". Check this build in App Store Connect before re-uploading.");
     if(["FAILED","INVALID"].includes(result.state)) throw new Error("Apple rejected build: "+result.state);
     if(i+1<attempts) await delay(30000);
   }
@@ -119,19 +133,20 @@ async function main() {
   assert.ok(["preflight","status"].includes(command));
   const key=createPrivateKey(fs.readFileSync(argument));
   const auth=()=>token(key,env.APP_STORE_CONNECT_KEY_ID,env.APP_STORE_CONNECT_ISSUER_ID);
-  const check=()=>inspect(path=>read(path,auth),version,number);
+  const get=path=>read(path,auth);
+  const check=()=>inspect(get,version,number);
   const meta={bundle,version,number};
   if(command==="preflight"){
     const found=await check();
     assert.equal(found.state,"NOT_VISIBLE","Build already exists. Use --status to verify instead of re-uploading.");
     return;
   }
-  await waitForProcessing(check,result=>{
+  await waitForProcessing(async()=>inspectTestFlight(get,await check()),result=>{
     const receipt={...meta,...result,checkedAt:new Date().toISOString()};
     if(env.SUM_IOS_IPA_SHA256)Object.assign(receipt,{commit,target:target.mode,sha256:env.SUM_IOS_IPA_SHA256});
     fs.writeFileSync("ios/build/processing-"+number+".json",JSON.stringify(receipt,null,2)+"\n");
-    console.log("APPLE_BUILD_PROCESSING",number,result.state);
+    console.log("APPLE_BUILD_PROCESSING",number,result.state,result.internalBuildState??"");
   });
 }
 if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});
-module.exports={buildNumber,checkDeployment,checkBundle,token,inspect,waitForProcessing};
+module.exports={buildNumber,checkDeployment,checkBundle,token,inspect,inspectTestFlight,waitForProcessing};

@@ -2,7 +2,7 @@ const assert=require("node:assert/strict");
 const test=require("node:test");
 const {generateKeyPairSync,verify}=require("node:crypto");
 const {validate}=require("./ios-verify-target.cjs");
-const {buildNumber,checkDeployment,checkBundle,token,inspect,waitForProcessing}=require("./ios-upload.cjs");
+const {buildNumber,checkDeployment,checkBundle,token,inspect,inspectTestFlight,waitForProcessing}=require("./ios-upload.cjs");
 
 const production=validate("production","https://summoner.world/app");
 const sha="f".repeat(40);
@@ -60,10 +60,34 @@ test("processing retries reads only and reports terminal errors or timeout",asyn
   const run=states=>waitForProcessing(async()=>{
     const state=states.shift();
     if(state==="offline")throw new Error("network",{cause:"temporary"});
-    return {state};
+    return state==="VALID"?{state,internalBuildState:"READY_FOR_BETA_TESTING"}:{state};
   },v=>records.push(v.state),states.length,async()=>{});
   await run(["NOT_VISIBLE","PROCESSING","offline","VALID"]);
   assert.deepEqual(records,["NOT_VISIBLE","PROCESSING","READ_RETRY","VALID"]);
   for(const state of ["FAILED","INVALID"])await assert.rejects(run([state,"VALID"]),/rejected/);
   await assert.rejects(run(["PROCESSING"]),/unconfirmed/);
+});
+
+test("Apple processing alone never confirms TestFlight access",async()=>{
+  const build={appId:"123",buildId:"exact-build",state:"VALID"};
+  await assert.rejects(waitForProcessing(async()=>build,()=>{},1),/unconfirmed/);
+  const inspectBeta=state=>inspectTestFlight(async path=>{
+    assert.equal(path,"/v1/builds/exact-build/buildBetaDetail");
+    return {data:{type:"buildBetaDetails",attributes:{internalBuildState:state}}};
+  },build);
+  for(const state of ["READY_FOR_BETA_TESTING","IN_BETA_TESTING"]) {
+    const result=await inspectBeta(state);
+    assert.equal(result.internalBuildState,state);
+    await waitForProcessing(async()=>result,()=>{},1);
+  }
+  for(const state of ["MISSING_EXPORT_COMPLIANCE","EXPIRED","PROCESSING_EXCEPTION","IN_EXPORT_COMPLIANCE_REVIEW"]) {
+    const receipt=[];
+    await assert.rejects(waitForProcessing(()=>inspectBeta(state),r=>receipt.push(r),1),new RegExp(state));
+    assert.equal(receipt[0].internalBuildState,state);
+  }
+  await assert.rejects(inspectBeta("unknown"));
+  await assert.rejects(inspectBeta(undefined));
+  await assert.rejects(waitForProcessing(()=>inspectBeta("PROCESSING"),()=>{},1),/unconfirmed/);
+  const pending={...build,state:"PROCESSING"};
+  assert.deepEqual(await inspectTestFlight(()=>assert.fail("too early"),pending),pending);
 });
