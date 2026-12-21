@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import prisma from "../src/lib/db";
 import { GET } from "../src/app/api/feed/route";
+import { publicFeedWhere } from "../src/lib/public-feed-policy";
 
 const target = new URL(process.env.DATABASE_URL ?? "postgresql://missing");
 assert.ok(["localhost", "127.0.0.1"].includes(target.hostname) && target.pathname === "/summoner_verification",
@@ -54,6 +55,10 @@ async function main() {
   const body = await response.json();
   eq(body.events.map((event: { id: string }) => event.id), expected, "Keep ordinary/public/null-actor events; exclude exact fixture actors and creators, and private Quests");
   eq(body.total, 5, "Count uses identical visibility/fixture policy");
+  const filtered = publicFeedWhere(type, [ordinary.id]);
+  eq(await prisma.activityEvent.count({ where: filtered }), 2, "Blocked actors and linked system events do not inflate total");
+  eq((await prisma.activityEvent.findMany({ where: filtered, orderBy: { createdAt: "desc" } })).map(row=>row.id),
+    [events[9], events[8]], "Unrelated users and independent system messages stay visible");
   eq(body.events.some((event: { user?: { username: string } }) => event.user?.username === ordinary.username), true, "A qa_ username alone must never hide a real-account branch");
   eq(body.events.some((event: { user?: { username: string } }) => event.user?.username === lookalike.username), true, "Domain lookalikes are not classified as exact test fixtures");
   eq(JSON.stringify(body).includes("@"), false, "Email-based filtering must not expose emails in the public response");

@@ -1,4 +1,6 @@
 import { publicFeedWhere } from "@/lib/public-feed-policy";
+import { getAuthUser } from "@/lib/auth";
+import { blockedPeerIds } from "@/lib/user-blocks";
 import { pageInteger } from "@/lib/request-input";
 import { NextRequest } from "next/server";
 import prisma from "@/lib/db";
@@ -14,7 +16,8 @@ export async function GET(req: NextRequest) {
   if (limit === null || offset === null) return Response.json({ error: "Invalid pagination" }, { status: 400 });
   const type   = url.searchParams.get("type"); // filter by event type
 
-  const where = publicFeedWhere(type);
+  const viewer = req.headers.has("cookie") ? await getAuthUser() : null;
+  const where = publicFeedWhere(type, viewer ? await blockedPeerIds(viewer.userId) : []);
 
   const [events, total] = await Promise.all([
     prisma.activityEvent.findMany({

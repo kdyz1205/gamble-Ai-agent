@@ -72,20 +72,21 @@ export function useQuest(id:string|undefined) {
 }
 
 export function usePublicActivity(enabled = true) {
-  const [events,setEvents] = useState<api.ActivityEventData[]>([]);
-  const [loading,setLoading] = useState(enabled);
-  const [error,setError] = useState("");
+  const {status,data:session}=useSession();
+  const [result,setResult]=useState<{scope:string;events:api.ActivityEventData[];error:string}|null>(null);
   const [revision,setRevision] = useState(0);
+  const scope=enabled && status!=="loading" ? JSON.stringify([status,session?.user?.id,revision]) : null;
   const refresh = useCallback(() => setRevision(value=>value+1),[]);
   useEffect(() => {
-    if (!enabled) return;
-    let active=true;setLoading(true);setError("");
+    if (!scope) return;
+    let active=true;
     api.getFeed(30).then(data => {
-      if(active) {setEvents(data.events);setLoading(false);}
-    }).catch(err=>{if(active){setError(message(err));setLoading(false);}});
+      if(active) setResult({scope,events:data.events,error:""});
+    }).catch(err=>{if(active)setResult({scope,events:[],error:message(err)});});
     return ()=>{active=false;};
-  },[enabled,revision]);
-  return {events,loading,error,refresh};
+  },[scope]);
+  const current=result?.scope===scope ? result : null;
+  return {events:current?.events??[],loading:enabled&&!current,error:current?.error??"",refresh};
 }
 
 export function useCreditBalance(enabled=true) {

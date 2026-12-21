@@ -9,11 +9,33 @@ activity="$pkg/com.summonworld.app.PortalActivity"
 mkdir -p android-evidence
 adb install package/SummonWorld-preview.apk
 adb shell pm path "$pkg" | grep 'base.apk'
+# Android finishes network changes asynchronously, especially on first boot.
+# Require consecutive system observations before exercising either app path.
+wait_for_network() {
+  local expected="$1" stable=0 state="" attempt
+  for attempt in $(seq 1 45); do
+    state=$(adb shell dumpsys connectivity | tr -d '\r' | sed -n 's/^[[:space:]]*Active default network: *//p')
+    if [[ "$expected" == offline && "$state" == none ]] ||
+       [[ "$expected" == online && "$state" =~ ^[0-9]+$ ]]; then
+      stable=$((stable + 1))
+      if (( stable >= 3 )); then
+        echo "Confirmed $expected (default network $state)"
+        return 0
+      fi
+    else
+      stable=0
+    fi
+    sleep 1
+  done
+  echo "Timed out waiting for $expected (default network $state)" >&2
+  return 1
+}
+wait_for_network online
 adb shell cmd connectivity airplane-mode enable
 adb shell svc wifi disable
 adb shell svc data disable
 trap 'adb shell cmd connectivity airplane-mode disable; adb shell svc wifi enable; adb shell svc data enable' EXIT
-sleep 3
+wait_for_network offline
 adb shell am start -W -n "$activity"
 snapshot() {
   adb shell uiautomator dump /sdcard/portal.xml
@@ -34,10 +56,7 @@ PY
 adb shell cmd connectivity airplane-mode disable
 adb shell svc wifi enable
 adb shell svc data enable
-for attempt in $(seq 1 30); do
-  if adb shell dumpsys connectivity | grep -E 'Active default network: [0-9]+' >/dev/null; then break; fi
-  sleep 1
-done
+wait_for_network online
 adb shell input tap "$x" "$y"
 python3 android/verify-quest.py
 if adb logcat -d -b crash | grep -F "Process: $pkg" >/dev/null; then exit 1; fi
