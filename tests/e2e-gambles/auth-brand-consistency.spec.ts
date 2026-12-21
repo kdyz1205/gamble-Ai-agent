@@ -32,7 +32,7 @@ test.describe("Summoners World entry, auth and recovery", () => {
     const attempts: string[] = [];
     page.on("request", r => { if (r.url().includes("/api/auth/signin/google")) attempts.push(r.method()); });
     await page.goto("/auth/signin?error=OAuthSignin&callbackUrl=%2Fapp%2Fprofile");
-    await expect(page.getByRole("alert")).toContainText("Google sign-in could not start");
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Google sign-in could not start");
     await expect(page.locator('input[type="password"]')).toBeVisible();
     expect(attempts).toEqual([]);
   });
