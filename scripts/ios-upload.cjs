@@ -26,6 +26,8 @@ function checkBundle(info, version, number) {
   assert.equal(info.CFBundleVersion, number);
   assert.equal(info.CFBundleShortVersionString, version);
   assert.equal(info.DTPlatformName, "iphoneos");
+  assert.match(info.DTSDKName, /^iphoneos26\.\d+(?:\.\d+)?$/, "Use the iOS 26 SDK");
+  assert.match(info.DTXcode, /^26\d{2}$/, "Use Xcode 26 for the release");
 }
 
 function token(key, kid, issuer, now = Math.floor(Date.now()/1000)) {

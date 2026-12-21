@@ -17,8 +17,11 @@ test("bundle and build identifiers match the archived and exported iOS binary",(
   assert.equal(number,"2545.86.39");
   assert.equal(buildNumber("12.2"),"12.2");
   for(const invalid of ["0","12345","1.2.3.4","2.XX","1.00","2\n0"])assert.throws(()=>buildNumber(invalid));
-  const plist={CFBundleIdentifier:bundleId,CFBundleVersion:number,CFBundleShortVersionString:"1.0",DTPlatformName:"iphoneos"};
+  const plist={CFBundleIdentifier:bundleId,CFBundleVersion:number,CFBundleShortVersionString:"1.0",
+    DTPlatformName:"iphoneos",DTSDKName:"iphoneos26.2",DTXcode:"2630"};
   checkBundle(plist,"1.0",number);
+  assert.throws(()=>checkBundle({...plist,DTSDKName:"iphoneos18.5"},"1.0",number));
+  assert.throws(()=>checkBundle({...plist,DTXcode:"1640"},"1.0",number));
   for (const field of Object.keys(plist))assert.throws(()=>checkBundle({...plist,[field]:"wrong"},"1.0",number));
 });
 test("App Store Connect requests use a short-lived ES256 team token",()=>{
