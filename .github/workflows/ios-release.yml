@@ -3,6 +3,7 @@ name: iOS Native Verification and Export
 on:
   # Create a protected lightweight tag at the current mobile branch tip.
   # The suffix must be the full commit SHA. Ordinary branch pushes do not sign.
+  # For read-only recovery, use summon-ios-<target>-status-<build>-<sha>.
   push:
     tags:
       - 'summon-ios-preview-*'
@@ -73,6 +74,8 @@ jobs:
     outputs:
       target: ${{ steps.release.outputs.target }}
       url: ${{ steps.release.outputs.url }}
+      operation: ${{ steps.release.outputs.operation }}
+      build_number: ${{ steps.release.outputs.build_number }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 40
@@ -95,10 +98,13 @@ jobs:
           AFTER_SHA: ${{ github.event.after }}
           TARGET: ${{ inputs.app_target }}
           PREVIEW_URL: ${{ inputs.preview_url }}
+          STATUS_ONLY: ${{ inputs.status_only }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import {appendFileSync} from 'node:fs';
+          import {buildNumber} from './scripts/ios-upload.cjs';
           const e = process.env;
           const branch = 'codex/summoner-mobile-app-20261220';
           const preview = 'https://stubborn-git-codex-summoner-mobile-ap-960f07-kdyz1205s-projects.vercel.app/app';
@@ -110,18 +116,26 @@ jobs:
           assert.equal(e.GITHUB_REF_PROTECTED, 'true', 'Protect the release ref before signing');
           assert.match(e.GITHUB_SHA, /^[0-9a-f]{40}$/);
           let target = e.TARGET;
+          let statusOnly = false;
+          let number = '';
           if (e.GITHUB_EVENT_NAME === 'push') {
             assert.equal(e.CREATED, 'true');
             assert.equal(e.DELETED, 'false');
             assert.equal(e.AFTER_SHA, e.GITHUB_SHA);
-            const match = /^refs\/tags\/summon-ios-(preview|production)-([a-f0-9]{40})$/.exec(e.GITHUB_REF);
-            assert.equal(match?.[2], e.GITHUB_SHA, 'Tag must name the exact release commit');
+            const match = /^refs\/tags\/summon-ios-(preview|production)-(?:status-([0-9.]+)-)?([a-f0-9]{40})$/.exec(e.GITHUB_REF);
+            assert.equal(match?.[3], e.GITHUB_SHA, 'Tag must name the exact release commit');
             target = match[1];
+            statusOnly = Boolean(match[2]);
+            if (statusOnly) number = buildNumber(match[2]);
           } else {
             assert.equal(e.GITHUB_EVENT_NAME, 'workflow_dispatch');
             assert.equal(e.GITHUB_REF, 'refs/heads/' + branch);
             assert.ok(['preview','production'].includes(target));
             if (e.PREVIEW_URL) assert.ok(target === 'preview' && e.PREVIEW_URL === preview);
+            assert.ok(['true','false'].includes(e.STATUS_ONLY));
+            statusOnly = e.STATUS_ONLY === 'true';
+            if (statusOnly) assert.ok(e.BUILD_NUMBER, 'Status requires the original build number');
+            if (e.BUILD_NUMBER) number = buildNumber(e.BUILD_NUMBER);
           }
           const read = async path => {
             const result = await fetch('https://api.github.com/repos/' + e.GITHUB_REPOSITORY + path, {
@@ -136,6 +150,11 @@ jobs:
             const tag = await read('/git/ref/' + e.GITHUB_REF.slice(5));
             assert.equal(tag.object.type, 'commit', 'Use a lightweight release tag');
             assert.equal(tag.object.sha, e.GITHUB_SHA);
+            if (statusOnly) {
+              const original = await read('/git/ref/tags/summon-ios-' + target + '-' + e.GITHUB_SHA);
+              assert.equal(original.object.type, 'commit');
+              assert.equal(original.object.sha, e.GITHUB_SHA);
+            }
           }
           const path = '/environments/Summon-iOS-Release';
           const env = await read(path);
@@ -150,6 +169,7 @@ jobs:
           assert.ok(policies.branch_policies.some(rule => rule.name === required), 'Missing environment rule for release ref');
           const url = target === 'production' ? 'https://summoner.world/app' : preview;
           appendFileSync(e.GITHUB_OUTPUT, 'target=' + target + '\nurl=' + url + '\n');
+          appendFileSync(e.GITHUB_OUTPUT, 'operation=' + (statusOnly ? '--status' : '--sign-prepared') + '\nbuild_number=' + number + '\n');
           JS
       - name: Install dependencies
         run: npm ci
@@ -215,7 +235,8 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       SUM_IOS_TARGET: ${{ needs.unsigned-ios-archive.outputs.target }}
       SUM_IOS_APP_URL: ${{ needs.unsigned-ios-archive.outputs.url }}
-      SUM_IOS_BUILD_NUMBER: ${{ inputs.build_number }}
+      SUM_IOS_OPERATION: ${{ needs.unsigned-ios-archive.outputs.operation }}
+      SUM_IOS_BUILD_NUMBER: ${{ needs.unsigned-ios-archive.outputs.build_number }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -224,10 +245,19 @@ jobs:
         with:
           node-version: "22"
       - name: Prepare app before making Apple credentials available
-        if: inputs.status_only != true
         shell: bash
         run: |
           set -euo pipefail
+          # Re-running just this job can reuse first-attempt archive outputs.
+          if [[ "$SUM_IOS_OPERATION" == --status ]]; then
+            : "${SUM_IOS_BUILD_NUMBER:?Status requires the original build number}"
+            exit 0
+          fi
+          [[ "$SUM_IOS_OPERATION" == --sign-prepared ]]
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            echo "::error::Upload reruns are blocked. Check the original build using summon-ios-$SUM_IOS_TARGET-status-<build>-$GITHUB_SHA."
+            exit 1
+          fi
           xcrun --sdk iphoneos --show-sdk-version | grep -E '^26\.'
           bash scripts/ios-upload.sh --prepare
       - name: Reject moved release sources after build and review
@@ -250,7 +280,8 @@ jobs:
           : "${APP_STORE_CONNECT_KEY_ID:?Missing App Store Connect key ID}"
           : "${APP_STORE_CONNECT_ISSUER_ID:?Missing App Store Connect issuer}"
           : "${APPLE_TEAM_ID:?Missing Apple team}"
-          bash scripts/ios-upload.sh ${{ inputs.status_only && '--status' || '--sign-prepared' }}
+          : "${SUM_IOS_BUILD_NUMBER:?Missing validated build number}"
+          bash scripts/ios-upload.sh "$SUM_IOS_OPERATION"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

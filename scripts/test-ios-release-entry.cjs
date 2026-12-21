@@ -17,7 +17,9 @@ const env = {
   GITHUB_REF_PROTECTED:"true", GITHUB_SHA:sha, GITHUB_EVENT_NAME:"push",
   GITHUB_REF:"refs/tags/summon-ios-preview-" + sha, CREATED:"true", DELETED:"false", AFTER_SHA:sha,
 };
-const dispatch = {GITHUB_EVENT_NAME:"workflow_dispatch", GITHUB_REF:"refs/heads/" + branch, TARGET:"preview"};
+const dispatch = {GITHUB_EVENT_NAME:"workflow_dispatch", GITHUB_REF:"refs/heads/" + branch, TARGET:"preview", STATUS_ONLY:"false"};
+const policies = "/environments/Summon-iOS-Release/deployment-branch-policies";
+const tagOnly = {[policies]:{total_count:2,branch_policies:tags.map(name=>({type:"tag",name}))}};
 
 // Exercise the workflow's exact JavaScript. Stub only GitHub's read API and runner output file.
 function execute(changes = {}, overrides = {}) {
@@ -26,6 +28,8 @@ function execute(changes = {}, overrides = {}) {
   const ref = changes.GITHUB_REF || env.GITHUB_REF;
   const replies = {
     ["/git/ref/heads/" + branch]: {object:{type:"commit",sha}},
+    ["/git/ref/tags/summon-ios-production-" + sha]: {object:{type:"commit",sha}},
+    ["/git/ref/tags/summon-ios-preview-" + sha]: {object:{type:"commit",sha}},
     ["/git/ref/" + ref.slice(5)]: {object:{type:"commit",sha}},
     [path]: {deployment_branch_policy:{custom_branch_policies:true}},
     [path + "/deployment-branch-policies"]: {total_count:3,branch_policies:[
@@ -47,7 +51,7 @@ function execute(changes = {}, overrides = {}) {
     };
   `;
   const r = spawnSync(process.execPath,["--input-type=module"],{
-    encoding:"utf8",input:fixture+script,env:{...env,...changes,GITHUB_OUTPUT:"runner-output"},
+    cwd:join(__dirname,".."),encoding:"utf8",input:fixture+script,env:{...env,...changes,GITHUB_OUTPUT:"runner-output"},
   });
   if (r.error) throw r.error;
   return r;
@@ -58,7 +62,71 @@ test("release tags and protected manual dispatch select only the fixed deploymen
     const r = execute(options);
     assert.equal(r.status,0,r.stderr);
     const production = options.TARGET === "production" || options.GITHUB_REF?.includes("production-");
-    assert.equal(r.stdout, production ? "target=production\nurl=https://summoner.world/app\n" : "target=preview\nurl="+preview+"\n");
+    const destination = production ? "target=production\nurl=https://summoner.world/app\n" : "target=preview\nurl="+preview+"\n";
+    assert.equal(r.stdout, destination + "operation=--sign-prepared\nbuild_number=\n");
+  }
+});
+test("protected status tags recover the exact requested build under tag-only policies", () => {
+  for (const [target,number] of [["production","2546.34.12"],["preview","2545.1.9"]]) {
+    const ref = "refs/tags/summon-ios-"+target+"-status-"+number+"-"+sha;
+    const r = execute({GITHUB_REF:ref},tagOnly);
+    assert.equal(r.status,0,r.stderr);
+    const url = target==="production" ? "https://summoner.world/app" : preview;
+    assert.equal(r.stdout,"target="+target+"\nurl="+url+"\noperation=--status\nbuild_number="+number+"\n");
+    const original = "/git/ref/tags/summon-ios-"+target+"-"+sha;
+    for (const invalid of [null,{object:{type:"tag",sha}},{object:{type:"commit",sha:"b".repeat(40)}}]) {
+      assert.equal(execute({GITHUB_REF:ref},{...tagOnly,[original]:invalid}).status,1);
+    }
+    assert.equal(execute({GITHUB_REF:ref,GITHUB_REF_PROTECTED:"false"},tagOnly).status,1);
+    assert.equal(execute({GITHUB_REF:ref},{[policies]:{total_count:1,branch_policies:[
+      {type:"tag",name:tags.find(tag=>!tag.includes(target))},
+    ]}}).status,1);
+  }
+  const status = {...dispatch,STATUS_ONLY:"true",BUILD_NUMBER:"12.3"};
+  assert.equal(execute(status,tagOnly).status,1);
+  assert.match(execute(status).stdout,/operation=--status\nbuild_number=12\.3\n$/);
+  assert.equal(execute({...status,BUILD_NUMBER:""}).status,1);
+  for (const bad of ["","0","1.00","bad","1.2.3.4","12345","1.222","12\noperation=--sign-prepared"]) {
+    const r = execute({GITHUB_REF:"refs/tags/summon-ios-production-status-"+bad+"-"+sha},tagOnly);
+    assert.equal(r.status,1,bad);
+    assert.equal(r.stdout,"");
+  }
+});
+
+test("the signing job blocks upload retries even when a rerun reuses the archive outputs", () => {
+  const prepare = signing.steps.find(step=>step.run?.includes("ios-upload.sh --prepare"));
+  const upload = signing.steps.find(step=>step.run?.includes('ios-upload.sh "$SUM_IOS_OPERATION"'));
+  assert.equal(prepare.if,undefined);
+  assert.ok(signing.steps.indexOf(prepare)<signing.steps.indexOf(upload));
+  for (const [key,output] of [["SUM_IOS_OPERATION","operation"],["SUM_IOS_BUILD_NUMBER","build_number"]]) {
+    assert.equal(archive.outputs[output],"${{ steps.release.outputs."+output+" }}");
+    assert.equal(signing.env[key],"${{ needs.unsigned-ios-archive.outputs."+output+" }}");
+  }
+  // Run the workflow shell verbatim. Replace only macOS tools and the upload subprocess.
+  const shell = process.platform==="win32" ? join(process.env.ProgramFiles,"Git","bin","bash.exe") : "bash";
+  const stub = 'xcrun() { echo 26.3; }\nbash() { echo "$* build=$SUM_IOS_BUILD_NUMBER"; }\n';
+  function run(step, operation, attempt, number="") {
+    const r=spawnSync(shell,["--noprofile","--norc","-s"],{
+      encoding:"utf8",input:stub+step.run,
+      env:{...env, GITHUB_RUN_ATTEMPT:String(attempt), SUM_IOS_OPERATION:operation,
+        SUM_IOS_TARGET:"production", SUM_IOS_BUILD_NUMBER:number,
+        ...Object.fromEntries(Object.keys(upload.env).map(k=>[k,"fixture"]))},
+    });
+    if (r.error) throw r.error;
+    return r;
+  }
+  assert.match(run(prepare,"--sign-prepared",1).stdout,/ios-upload\.sh --prepare/);
+  assert.match(run(upload,"--sign-prepared",1,"2546.5.8").stdout,/--sign-prepared build=2546\.5\.8/);
+  for (const [op,attempt] of [["--sign-prepared",2],["--sign-prepared",3],["--status",1],["",1],["--upload",1]]) {
+    const r=run(prepare,op,attempt);
+    assert.equal(r.status,1,r.stderr);
+    assert.doesNotMatch(r.stdout,/ios-upload\.sh/);
+  }
+  for (const attempt of [1,2]) {
+    const r=run(prepare,"--status",attempt,"2546.5.8");
+    assert.equal(r.status,0,r.stderr);
+    assert.equal(r.stdout,"");
+    assert.equal(run(upload,"--status",attempt,"2546.5.8").stdout,"scripts/ios-upload.sh --status build=2546.5.8\n");
   }
 });
 test("wrong source, pull requests, unprotected refs and access-policy drift cannot authorize signing", () => {
