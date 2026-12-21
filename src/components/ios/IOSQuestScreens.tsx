@@ -17,7 +17,7 @@ import InvitationShare from "./InvitationShare";
 import {questReturnTo,questRoute} from "@/lib/quest-navigation-context";
 import {proofTypeText} from "@/lib/interface-language";
 
-export function CreateScreen({seed}: {seed?:string}) {
+export function CreateScreen({seed,quizEnabled}: {seed?:string;quizEnabled:boolean}) {
   const starter=questSeeds.find(item=>item.id===seed);
   return <IosFrame title="Quest Forge" eyebrow="YOUR IDEA · PICO HELPS" back="/app/today">
     <section className="ios-forge-bar" aria-label="Quest creation">
@@ -29,7 +29,7 @@ export function CreateScreen({seed}: {seed?:string}) {
       <PactComposer initialPrompt={starter?.prompt??""} initialStarterId={starter?.id}
         starterChoices={questSeeds.map(q=>({...q,labelZh:q.id==="move"?"行动":q.id==="craft"?"创造":"成长"}))} appMode/>
     </section>
-    <IosAction href="/app/quiz" secondary><SumText en="Or start a voice Quiz" zh="或开始双人语音 Quiz"/></IosAction>
+    {quizEnabled && <IosAction href="/app/quiz" secondary><SumText en="Or start a voice Quiz" zh="或开始双人语音 Quiz"/></IosAction>}
     <p className="ios-footer-note"><SumText en="Publishing and any credit use require the existing confirmed Quest workflow. Pico does not publish on your behalf." zh="发布 Quest 或使用积分必须经过现有确认流程。Pico 不会替你发布挑战。"/></p>
   </IosFrame>;
 }

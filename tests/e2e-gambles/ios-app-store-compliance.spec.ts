@@ -39,7 +39,9 @@ test.describe("iOS App Store compliance artifacts", () => {
     expect(entryPolicyLinks).toContain('href="/terms"');
     expect(entryPolicyLinks).toContain('href="/support"');
 
-    expect(privacyPage).toContain("support@summoner.world");
+    expect(privacyPage).toContain('href="/support"');
+    expect(privacyPage).toContain("Support request");
+    expect(privacyPage).not.toContain("support@summoner.world");
     expect(privacyPage).toContain("submitted proof");
     expect(privacyPage).toContain("AI-refereed results");
 
@@ -50,7 +52,8 @@ test.describe("iOS App Store compliance artifacts", () => {
     expect(supportPage).toContain("Report content");
     expect(supportPage).toContain("Block a user");
     expect(supportPage).toContain("SupportReportForm");
-    expect(supportPage).toContain("support@summoner.world");
+    expect(supportPage).toContain("Support request");
+    expect(supportPage).not.toContain("support@summoner.world");
     expect(supportForm).toContain('fetch("/api/support/report"');
     expect(supportRoute).toContain("prisma.auditLog.create");
     expect(supportRoute).toContain("support.report_content");
@@ -71,6 +74,7 @@ test.describe("iOS App Store compliance artifacts", () => {
       reviewNotes?: string;
       moderation?: Record<string, unknown>;
       demoAccount?: Record<string, unknown>;
+      localizations: Record<string, { subtitle: string; description: string; keywords: string }>;
       submission?: { status: string; pendingChecks: string[] };
     };
 
@@ -91,8 +95,17 @@ test.describe("iOS App Store compliance artifacts", () => {
     expect(metadata.moderation).toMatchObject({
       reportContent: true,
       blockUser: true,
-      supportContact: "support@summoner.world",
+      supportContact: metadata.supportUrl,
     });
+    for (const language of ["en-US", "zh-Hans"]) {
+      const listing = metadata.localizations[language];
+      expect(listing.subtitle.length).toBeGreaterThan(0);
+      expect(listing.subtitle.length).toBeLessThanOrEqual(30);
+      expect(listing.description.length).toBeGreaterThan(50);
+      expect(listing.description.length).toBeLessThanOrEqual(4000);
+      expect(Buffer.byteLength(listing.keywords)).toBeLessThanOrEqual(100);
+      expect(listing.description).not.toMatch(/quiz|wager|beta|preview release/i);
+    }
   });
 
   test("defines a macOS iOS release workflow for archive verification", async () => {
@@ -157,6 +170,10 @@ test.describe("iOS App Store compliance artifacts", () => {
     await page.getByRole("link", { name: "Open support form" }).tap();
     await expect(page.getByRole("heading", { name: "Support and Safety" })).toBeVisible();
     const kind = page.getByRole("combobox", { name: "Request type" });
+    await kind.selectOption("support_request");
+    await expect(page.getByLabel("What happened?")).toBeVisible();
+    await expect(page.getByLabel("Contact email")).toBeVisible();
+    await expect(page.getByText(/save the report ID/i)).toBeVisible();
     await kind.selectOption("block_user");
     await expect(page.getByLabel("Exact username")).toBeVisible();
     await kind.selectOption("report_content");

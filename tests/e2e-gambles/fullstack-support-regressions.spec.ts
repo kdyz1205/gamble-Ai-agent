@@ -1,6 +1,18 @@
 import { expect, test } from "@playwright/test";
 const BASE = process.env.TEST_BASE_URL ?? "http://localhost:3000";
 
+test("support cannot accept or submit a draft before its handlers are ready", async ({ browser }) => {
+  const page = await browser.newPage({ javaScriptEnabled: false });
+  try {
+    await page.goto(BASE + "/support");
+    await expect(page.getByLabel("What happened?")).toBeDisabled();
+    await expect(page.getByLabel("Request type")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Send report" })).toBeDisabled();
+  } finally {
+    await page.close();
+  }
+});
+
 test("a successful HTTP status without a support receipt preserves the user's report", async ({ page }) => {
   await page.route("**/api/support/report", (route) => route.fulfill({ json: {} }));
   await page.goto(`${BASE}/support`);

@@ -1,7 +1,7 @@
 "use client";
 
 import type { FormEvent } from "react";
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { sceneTokens } from "@/lib/scene/scene-tokens";
 
 const supportKinds = [
@@ -10,7 +10,12 @@ const supportKinds = [
   { value: "support_request", label: "Support request" },
 ];
 
+const subscribe = () => () => {};
+
 export default function SupportReportForm() {
+  // Keep the server-rendered form inert until React can preserve input and
+  // prevent a native form submission during a slow first load.
+  const interactive = useSyncExternalStore(subscribe, () => true, () => false);
   const [kind, setKind] = useState(supportKinds[0].value);
   const [target, setTarget] = useState("");
   const [reason, setReason] = useState("");
@@ -18,11 +23,12 @@ export default function SupportReportForm() {
   const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [message, setMessage] = useState("");
   const submitting = useRef(false);
+  const disabled = !interactive || status === "sending";
   const blocking = kind === "block_user";
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current) return;
+    if (!interactive || submitting.current) return;
     submitting.current = true;
     setStatus("sending");
     setMessage("");
@@ -68,7 +74,7 @@ export default function SupportReportForm() {
     >
       <label className="block space-y-2 text-sm font-semibold" style={{ color: sceneTokens.color.text }}>
         Request type
-        <select disabled={status === "sending"} className={fieldClass} style={fieldStyle} value={kind} onChange={(event) => {setKind(event.target.value);setMessage("");setStatus("idle");setTarget("");}}>
+        <select disabled={disabled} className={fieldClass} style={fieldStyle} value={kind} onChange={(event) => {setKind(event.target.value);setMessage("");setStatus("idle");setTarget("");}}>
           {supportKinds.map((option) => (
             <option key={option.value} value={option.value} style={{ color: "#050508" }}>
               {option.label}
@@ -82,7 +88,7 @@ export default function SupportReportForm() {
         <input
           className={fieldClass}
           style={fieldStyle}
-          disabled={status === "sending"}
+          disabled={disabled}
           maxLength={500}
           value={target}
           onChange={(event) => setTarget(event.target.value)}
@@ -97,7 +103,7 @@ export default function SupportReportForm() {
         <textarea
           className={`${fieldClass} min-h-28 resize-none`}
           style={fieldStyle}
-          disabled={status === "sending"}
+          disabled={disabled}
           maxLength={2000}
           value={reason}
           onChange={(event) => setReason(event.target.value)}
@@ -113,7 +119,7 @@ export default function SupportReportForm() {
           className={fieldClass}
           style={fieldStyle}
           type="email"
-          disabled={status === "sending"}
+          disabled={disabled}
           maxLength={320}
           value={contact}
           onChange={(event) => setContact(event.target.value)}
@@ -124,11 +130,11 @@ export default function SupportReportForm() {
       </>}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p role={status === "error" ? "alert" : "status"} aria-live="polite" className="text-xs" style={{ color: status === "error" ? "#fecaca" : sceneTokens.color.textMuted }}>
-          {message || (blocking ? "Sign in to use this control." : "Reports are written to the audit log for review.")}
+          {!interactive ? "Loading the support form…" : message || (blocking ? "Sign in to use this control." : "Save the report ID after sending. Include a contact email if you need a reply.")}
         </p>
         <button
           type="submit"
-          disabled={status === "sending"}
+          disabled={disabled}
           className="min-h-11 rounded-md px-4 text-sm font-semibold disabled:opacity-50"
           style={{ background: sceneTokens.color.gold, color: "#050508" }}
         >

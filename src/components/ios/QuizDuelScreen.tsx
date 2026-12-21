@@ -29,11 +29,8 @@ type QuizResult={
   creditsTransferred:0;escrowCredits:0;expiresAt:string|null;
 };
 type AiCapabilities={
-  text:{providerId:string;transport:string;configured:boolean};
-  speech:{providerId:string;transport:string;configured:boolean};
+  speech?:{configured:boolean};
   quiz:{enabled:boolean};
-  quizGrading:{providerId:string;model:string;externalAiCalls:number};
-  subscriptionSharing:{availableInThisApp:boolean};
 };
 type QuizView={
   id:string;title:string;topic:string;bankVersion:string;
@@ -69,14 +66,15 @@ async function fetchJson<T>(url:string,options?:RequestInit):Promise<T>{
 }
 const mutation={method:"POST",headers:{"Content-Type":"application/json"}} as const;
 
-export default function QuizDuelScreen({id}:{id?:string}){
+export default function QuizDuelScreen({id,quizEnabled}:{id?:string;quizEnabled:boolean}){
   const {status,data:session}=useSession();
   // A room/account switch is a new answer lifecycle, never a continuation of
   // the previous room's selected answers, retry key or pending mutation.
-  return <QuizDuelSession key={`${status}:${session?.user?.id??"guest"}:${id??"create"}`} id={id}/>;
+  return <QuizDuelSession key={`${status}:${session?.user?.id??"guest"}:${id??"create"}`}
+    id={id} quizEnabled={quizEnabled}/>;
 }
 
-function QuizDuelSession({id}:{id?:string}){
+function QuizDuelSession({id,quizEnabled}:{id?:string;quizEnabled:boolean}){
   const language=useSumLanguage();
   const t=(text:string)=>interfaceCopy(language,text);
   const {status}=useSession();
@@ -88,7 +86,10 @@ function QuizDuelSession({id}:{id?:string}){
   const [runtime,setRuntime]=useState<AiCapabilities|null>(null);
   const [runtimeError,setRuntimeError]=useState("");
   const [runtimeRetry,setRuntimeRetry]=useState(0);
+  // Guests use the server-rendered flag. A signed-in room always checks the
+  // current runtime before reading answers or enabling any action.
   const pilotEnabled=runtime?.quiz.enabled===true;
+  const unavailable=!(runtime?.quiz.enabled??quizEnabled);
   const [quiz,setQuiz]=useState<QuizView|null>(null);
   const [choices,setChoices]=useState<number[]>([-1,-1,-1]);
   const [now,setNow]=useState(0);
@@ -260,7 +261,7 @@ function QuizDuelSession({id}:{id?:string}){
         <span className="ios-overline"><SumText en="1V1 · VERIFIED QUIZ" zh="双人对决 · 结果可核查"/></span>
         <span className="ios-quiz-hero__phase">{translated(language,arenaPhase.toUpperCase(),({preview:"演示",open:"待加入",live:"进行中",completed:"已完成",cancelled:"已取消"} as const)[arenaPhase])}</span>
       </div>
-      <h1>{translated(language,
+      <h1>{unavailable?<SumText en="Quiz is unavailable" zh="Quiz 暂未开放"/>:translated(language,
       quiz?.status==="open"?"Invite your challenger":
         quiz?.status==="live"?quiz.ownSubmitted?"Answers locked in":"Your turn to play":
         quiz?.status==="completed"?"Your match receipt is ready":
@@ -269,7 +270,8 @@ function QuizDuelSession({id}:{id?:string}){
         quiz?.status==="live"?quiz.ownSubmitted?"答案已提交":"轮到你答题":
         quiz?.status==="completed"?"已生成比赛记录":
         quiz?.status==="cancelled"?"邀请已关闭":"邀请朋友进行 Quiz 对决")}</h1>
-      <p>{translated(language,
+      <p>{unavailable?<SumText en="You can still invite a friend to a Quest and compare proof."
+        zh="你仍可邀请朋友参加 Quest，用证据决出胜负。"/>:translated(language,
       quiz?.status==="live"?"Both players receive the same three sealed questions. The server checks each answer.":
         quiz?.status==="completed"?"The server has finalized the score. Review the sealed result below.":
         quiz?.status==="cancelled"?"No credits were reserved or transferred.":
@@ -278,33 +280,39 @@ function QuizDuelSession({id}:{id?:string}){
         quiz?.status==="completed"?"比分已由服务器结算，请查看下方可核查的记录。":
         quiz?.status==="cancelled"?"此次取消没有预留或转移积分。":
         "描述想出的题目、邀请好友、回答三道题，最后查看服务器结果。")}</p>
-      <strong><SumText en="Free challenge · 0 credits at stake" zh="免费对决 · 不押注积分"/></strong>
+      <strong><SumText en="Free challenge · 0 credits at stake" zh="免费对决 · 无需积分"/></strong>
     </section>
-    {status==="loading"?<p role="status"><SumText en="Checking account…" zh="正在核对账号…"/></p>:
+    {unavailable&&!runtimeError?<section data-testid="quiz-pilot-disabled">
+      <IosAction href="/app/create"><SumText en="Start a Quest" zh="创建 Quest"/></IosAction>
+    </section>:
+      status==="loading"?<p role="status"><SumText en="Checking account…" zh="正在核对账号…"/></p>:
       status!=="authenticated"?<AuthInvitation
         title={translated(language,"Sign in to play a real Quiz","登录后开始真实 Quiz")}
-        detail={translated(language,"Both people must sign in separately. No account is shared with the AI provider.","双方分别登录自己的账号，不向 AI 提供方共享账号。")}/>:
-      !pilotEnabled?<section className="ios-quiz-card" aria-label="Quiz activation status"
-        data-testid="quiz-pilot-disabled" role="status">
-        <h2>{runtimeError?translated(language,"Quiz configuration is unavailable","暂时无法读取 Quiz 配置"):
-          runtime?translated(language,"Free Quiz pilot is not active here","当前服务器未启用免费 Quiz"):translated(language,"Checking secure Quiz configuration…","正在核对 Quiz 配置…")}</h2>
+        detail={translated(language,"Each player signs in with their own account.","请双方分别登录自己的账号。")}/>:
+      !pilotEnabled?<section className="ios-quiz-card" role="status">
+        <h2>{runtimeError?translated(language,"Couldn’t check Quiz availability","暂时无法确认 Quiz 是否开放"):
+          translated(language,"Checking Quiz availability…","正在确认 Quiz 是否开放…")}</h2>
         {runtimeError&&<>
           <p role="alert">{runtimeError}</p>
           <button type="button" className="ios-secondary-button"
             onClick={()=>setRuntimeRetry(value=>value+1)}>
             <SumText en="Retry Quiz configuration" zh="重新读取 Quiz 配置"/>
           </button>
+          <IosAction href="/app/create" secondary><SumText en="Start a Quest" zh="创建 Quest"/></IosAction>
         </>}
-        <p>Creating or joining Quizzes requires a separately migrated, explicitly
-          enabled test environment. No account, answer or credit will be changed.</p>
       </section>:
       !id?<section className="ios-quiz-card" data-testid="quiz-create-form">
         <h2><SumText en="1. Describe your Quiz" zh="1. 描述你的 Quiz"/></h2>
+        <p className="ios-quiz-hint">{runtime?.speech?.configured?
+          <SumText en="Voice is optional. OpenAI may transcribe your recording. Review the text before you send it."
+            zh="语音输入可选。录音可能由 OpenAI 转写，请在发送前核对文字。"/>:
+          <SumText en="Type your request or review your browser’s voice transcript before sending."
+            zh="可以直接输入文字，也可使用浏览器的语音转写，发送前请核对内容。"/>}</p>
         <QuizVoiceInput value={description} disabled={working}
           onChange={updateDescription}
           onResult={v=>setVoiceNotice(v.usedFallback?
-            "Browser transcription was used; confirm every word before creating.":
-            "Audio was transcribed. Please review the text and rules.")}/>
+            translated(language,"Review the browser transcript before creating your Quiz.","创建 Quiz 前请核对浏览器转写的内容。"):
+            translated(language,"Review the transcript and rules before creating your Quiz.","创建 Quiz 前请核对转写内容和规则。"))}/>
         <label className="ios-quiz-label"><SumText en="Voice transcript / editable instructions" zh="语音文字 / 可编辑说明"/> <textarea rows={3} value={description} maxLength={300}
             data-testid="quiz-voice-transcript" disabled={working}
             placeholder="Challenge a friend to a science quiz / 跟朋友比三道数学题"
@@ -323,12 +331,10 @@ function QuizDuelSession({id}:{id?:string}){
         </label>
         <div className="ios-quiz-rules">
           <strong><SumText en="2. Verify the match rules" zh="2. 核对比赛规则"/></strong>
-          <p>Three multiple-choice questions · 15 minutes once joined · one
-          final answer per person · no edits · a tie stays a draw. Missing
-          answers at timeout produce no winner. Answers are checked by a fixed
-          bank, not guessed by AI.</p>
-          <p>Staking real money or purchased credits is disabled in this pilot.
-            The game gives no redeemable financial prize.</p>
+          <p><SumText en="You both have 15 minutes after joining to answer the same three questions. You can submit only once. A fixed answer key determines the score."
+            zh="双方加入后有 15 分钟回答相同的三道题。每人只能提交一次，系统按固定答案计分。"/></p>
+          <p><SumText en="Equal scores mean a draw. If either player misses the deadline, there’s no winner."
+            zh="同分则平局。任一方超时未提交，本局无胜者。"/></p>
         </div>
         <button data-testid="quiz-create-submit" type="button" className="ios-primary"
           disabled={working} onClick={()=>void create()}>
@@ -345,9 +351,8 @@ function QuizDuelSession({id}:{id?:string}){
                 {quiz.opponentUsername?" · Opponent: "+quiz.opponentUsername:" · Opponent pending"}</p>
             </div>
             <div className="ios-quiz-rules">
-              <p><strong>Cost: 0 credits.</strong> No payment, lottery, prize or
-                purchased-credit settlement is involved.</p>
-              <small>Question commitment: <code>{quiz.answerCommitment.slice(0,14)}…</code></small>
+              <p><SumText en="Both players answer the same questions. The answer key appears after the round." zh="双方回答相同的题目，本局结束后公布答案。"/></p>
+              <small><SumText en="Question commitment" zh="题目校验值"/> <code>{quiz.answerCommitment.slice(0,14)}…</code></small>
             </div>
             {quiz.status==="open"&&<>
               <h3><SumText en="1. Invite a friend" zh="1. 邀请朋友"/></h3>
@@ -453,25 +458,9 @@ function QuizDuelSession({id}:{id?:string}){
           </div>:<p><SumText en="Quiz unavailable." zh="Quiz 暂不可用。"/></p>}
       </section>}
     {error&&<p className="ios-message ios-message--error" role="alert">{error}</p>}
-    {status==="authenticated"&&<section className="ios-quiz-runtime"
-      aria-label="AI provider routing">
-      <strong><SumText en="How this Quiz uses AI" zh="此 Quiz 如何使用 AI"/></strong>
-      <p>Speech: {runtime?
-        runtime.speech.configured
-          ?"Server transcription via "+runtime.speech.providerId+" API"
-          :"Browser speech preview, manual confirmation required"
-        :"Checking configured voice provider…"}</p>
-      <p>Chat / other Quests: {runtime?
-        runtime.text.configured
-          ?runtime.text.providerId+" server API"
-          :"Local rules fallback; an AI provider is not currently configured"
-        :"Checking configured text provider…"}</p>
-      <p>Quiz winner: fixed server answer key; no GPT grading call.</p>
-      <small>ChatGPT personal subscriptions are not shared with participants.
-        Provider API credentials remain on the server.</small>
-    </section>}
-    <p className="ios-footer-note">Preview release: objective free challenges only.
-      Paid wagers require separate security, anti-cheat, legal and settlement reviews.
-      Your personal ChatGPT subscription is never shared with other players.</p>
+    {!unavailable&&<p className="ios-footer-note">
+      <SumText en="Quiz is free to play. No credits change hands and there are no prizes."
+        zh="Quiz 可免费参加，不转移积分，也不发放奖品。"/>
+    </p>}
   </IosFrame>;
 }

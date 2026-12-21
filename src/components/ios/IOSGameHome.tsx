@@ -13,7 +13,7 @@ import {SumText,useSumLanguage,translated} from "@/components/locale/SumLanguage
 const terminalStatuses = new Set(["settled", "cancelled", "refunded"]);
 
 /** A player's command deck, not a promotional gateway. Every statistic comes from their real account. */
-export function TodayScreen() {
+export function TodayScreen({quizEnabled=false}:{quizEnabled?:boolean}) {
   const language=useSumLanguage();
   const { data: session } = useSession();
   const { quests, total, loading, error, signedIn, refresh, userId } = useOwnQuests();
@@ -90,10 +90,14 @@ export function TodayScreen() {
     </section>
 
     <nav className="ios-command-modes" aria-label="Choose a game mode">
-      <Link href="/app/quiz" className="ios-command-mode">
+      {quizEnabled ? <Link href="/app/quiz" className="ios-command-mode">
         <span className="ios-command-mode__icon"><IosIcon name="trophy"/></span>
         <strong>1v1 Quiz</strong><small><SumText en="Challenge a friend" zh="邀请朋友对决"/></small>
-      </Link>
+      </Link> : <Link href="/quests" className="ios-command-mode">
+        <span className="ios-command-mode__icon"><IosIcon name="calendar"/></span>
+        <strong><SumText en="Quest history" zh="挑战记录"/></strong>
+        <small><SumText en="Invites and results" zh="查看邀请和结果"/></small>
+      </Link>}
       <Link href="/app/discover" className="ios-command-mode">
         <span className="ios-command-mode__icon"><IosIcon name="discover"/></span>
         <strong><SumText en="Find a Duel" zh="寻找对决"/></strong><small><SumText en="Open challenges" zh="探索公开挑战"/></small>

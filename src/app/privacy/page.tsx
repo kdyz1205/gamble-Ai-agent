@@ -41,7 +41,7 @@ export default function PrivacyPage() {
           body: [
             "We keep account and Quest records while you use the service. To request deletion of your account and associated personal data, sign in and open Profile, then Settings. You can check the request status there and withdraw a pending request.",
             "Deletion takes time because a person reviews the request. Open disputes and unsettled credits may need to be resolved first. Limited transaction and audit records may need to be retained to resolve those matters or meet legal obligations.",
-            "For privacy questions, requests to withdraw consent or help with an existing submission, use the support form below. The support email is support@summoner.world.",
+            "For privacy questions, requests to withdraw consent or help with an existing submission, open the support form below and choose Support request. Include your report ID if you already have one.",
           ],
         },
       ]}

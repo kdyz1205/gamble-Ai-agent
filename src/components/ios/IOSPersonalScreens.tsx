@@ -40,7 +40,7 @@ function EmptyOrError({loading,error,message,messageZh}: {
   return <p className="ios-message"><SumText en={message} zh={messageZh??message}/></p>;
 }
 
-export function TodayScreen() {
+export function TodayScreen({quizEnabled=false}:{quizEnabled?:boolean}) {
   const {data:session}=useSession();
   const {quests,loading,error,signedIn}=useOwnQuests();
   const active=quests.filter(q=>["open","live","judging","pending_settlement","disputed"].includes(q.status));
@@ -66,13 +66,13 @@ export function TodayScreen() {
         <span className="ios-habit__image"><IosArt src={visuals.grow}/></span><strong>Grow</strong><small>Small steps, big change</small><IosIcon name="arrow" size={18}/>
       </Link>
     </div>
-    <section className="ios-quiz-home-entry">
+    {quizEnabled && <section className="ios-quiz-home-entry">
       <div><p className="ios-overline">FRIEND VS FRIEND · ZERO-STAKE</p>
         <h2>Speak a Quiz into existence</h2>
         <p>Challenge a friend, answer the same questions and verify the score.</p>
       </div>
       <IosAction href="/app/quiz">Start a voice Quiz</IosAction>
-    </section>
+    </section>}
     <IOSDailyRituals/>
     <section className="ios-section">
       <div className="ios-section__heading"><div><small>YOUR ACTUAL PROGRESS</small><h2>Today&apos;s Quests</h2></div><Link href="/app/stats">View stats <IosIcon name="arrow" size={15}/></Link></div>
