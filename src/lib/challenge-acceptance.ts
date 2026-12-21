@@ -1,5 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
-import prisma from "./db";
+import prisma, { type discoveryOmit } from "./db";
 import { AuditActions } from "./audit-log";
 import { assertChallengeTransition } from "./challenge-state-machine";
 import { completeOraclePrompt } from "./llm-router";
@@ -12,7 +12,10 @@ const acceptanceInclude = {
   creator: { select: { id: true, username: true, image: true } },
   participants: { include: { user: { select: { id: true, username: true, image: true } } } },
 } satisfies Prisma.ChallengeInclude;
-type AcceptedChallenge = Prisma.ChallengeGetPayload<{ include: typeof acceptanceInclude }>;
+type AcceptedChallenge = Prisma.ChallengeGetPayload<{
+  include: typeof acceptanceInclude;
+  omit: typeof discoveryOmit;
+}>;
 export type AcceptanceResult = {
   ok: true; challenge: AcceptedChallenge; participantId: string;
   reused: boolean; transitionedToLive: boolean; creditsDebited: number;

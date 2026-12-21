@@ -1,10 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { Pool } from "pg";
 
 const baseURL = process.env.TEST_BASE_URL ?? "http://localhost:3000";
+const local = ["localhost", "127.0.0.1"];
 test.use({
   baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
   locale: "zh-CN", video: "off",
   userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5 Mobile/15E148 Safari/604.1",
+  // Never archive private response data when testing a hosted release.
+  ...(!local.includes(new URL(baseURL).hostname) ? { trace: "off" as const } : {}),
   ...(process.env.TEST_BROWSER_CHANNEL ? {channel:process.env.TEST_BROWSER_CHANNEL} : {}),
 });
 
@@ -70,5 +75,73 @@ test("an expired personal session never receives public quests as its own", asyn
   expect(publicList.headers()["cache-control"]).toContain("no-store");
   for (const quest of (await publicList.json()).challenges) {
     expect(quest.creator).not.toHaveProperty("credits");
+  }
+});
+
+test("public Quest location privacy covers list, detail and discovery", async ({request}) => {
+  const target = local.includes(new URL(baseURL).hostname) && process.env.DATABASE_URL
+    ? new URL(process.env.DATABASE_URL) : null;
+  const db = target && local.includes(target.hostname) && target.pathname === "/summoner_verification"
+    ? new Pool({ connectionString: target.href }) : null;
+  const id = "geo_" + randomUUID().replaceAll("-", "");
+  const other = id + "_new";
+  try {
+    // Only the isolated CI database gets a fixture. Hosted app checks are GET-only.
+    // The newer Quest's creator is closer, but the older Quest's snapshot wins.
+    if (db) await db.query(`
+      WITH owner AS (
+        INSERT INTO "User" (id,email,username,latitude,longitude,"locationUpdatedAt","updatedAt")
+        VALUES ($1,$1 || '@example.invalid',$1,10,20,NOW(),NOW()),
+               ($2,$2 || '@example.invalid',$2,0,0,NOW(),NOW()) RETURNING id
+      ), quest AS (
+        INSERT INTO "Challenge" (id,"creatorId",title,type,status,"isPublic",visibility,
+          "discoveryLat","discoveryLng","discoveryCapturedAt","createdAt","updatedAt")
+        SELECT id,id,'Discovery privacy fixture','General','open',true,'public',
+          CASE WHEN id=$1 THEN 0 ELSE 1 END,0,NOW(),
+          CASE WHEN id=$1 THEN NOW()-INTERVAL '1 second' ELSE NOW() END,NOW()
+        FROM owner RETURNING id
+      )
+      INSERT INTO "Participant" (id,"challengeId","userId",role,status)
+      SELECT id,id,id,'creator','accepted' FROM quest`, [id, other]);
+
+    const read = async (path: string) => {
+      const response = await request.get(path);
+      expect(response.status()).toBe(200);
+      expect(response.headers()["cache-control"]).toContain("no-store");
+      return response.json();
+    };
+    const list = await read("/api/challenges?limit=10");
+    const questId = db ? id : list.challenges[0]?.id;
+    const detail = questId ? await read("/api/challenges/" + encodeURIComponent(questId)) : null;
+    if (detail) expect(detail.challenge.id).toBe(questId);
+    const global = await read("/api/challenges/discover?limit=50");
+    const nearby = await read("/api/challenges/discover?lat=0&lng=0&limit=50");
+    if (db) {
+      expect(nearby.discoveryLevel).toBe("precise");
+      const order = nearby.challenges.map((q: { id: string }) => q.id);
+      expect(order.filter((key: string) => key === id || key === other)).toEqual([id, other]);
+      expect(detail.challenge.participants[0]?.user?.id).toBe(id);
+    }
+
+    const privateFields = new Set(["discovery", "distanceMiles", "discoveryLat", "discoveryLng", "discoveryCapturedAt",
+      "latitude", "longitude", "locationUpdatedAt", "lat", "lng"]);
+    for (const [route, quests] of Object.entries({
+      list: list.challenges, detail: detail ? [detail.challenge] : [], global: global.challenges, nearby: nearby.challenges,
+    })) {
+      if (db) expect(quests.some((q: { id: string }) => q.id === id), route).toBe(true);
+      const leaked = new Set<string>();
+      for (const quest of quests) {
+        const players = quest.participants.map((p: { user: object }) => p.user);
+        for (const row of [quest, quest.creator, ...players]) {
+          for (const key of Object.keys(row)) if (privateFields.has(key)) leaked.add(key);
+        }
+      }
+      expect.soft([...leaked], route).toEqual([]);
+    }
+  } finally {
+    if (db) {
+      await db.query(`DELETE FROM "User" WHERE id IN ($1,$2) AND email=id || '@example.invalid'`, [id, other]);
+      await db.end();
+    }
   }
 });

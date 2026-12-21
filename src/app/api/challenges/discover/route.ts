@@ -56,6 +56,8 @@ export async function GET(req: NextRequest) {
     // Fetch a larger pool so we can sort by distance then trim.
     const pool = await prisma.challenge.findMany({
       where,
+      // Opt back into the snapshot only for ranking, never for the response.
+      omit: { discoveryLat: false, discoveryLng: false },
       include: {
         ...CHALLENGE_SELECT,
         // Include creator geo fields for distance calc only — stripped below.
@@ -73,28 +75,20 @@ export async function GET(req: NextRequest) {
 
     const available = pool.filter((c) => c.participants.length < c.maxParticipants);
 
-    const decorated = available.map((row) => ({
-      row,
-      meta: discoveryMetaForChallenge(
-        {
-          discoveryLat: (row as { discoveryLat?: number | null }).discoveryLat ?? null,
-          discoveryLng: (row as { discoveryLng?: number | null }).discoveryLng ?? null,
-          creator: { latitude: row.creator.latitude, longitude: row.creator.longitude },
-        },
-        lat,
-        lng,
-      ),
-    }));
+    const decorated = available.map(({ discoveryLat, discoveryLng, creator, ...row }) => {
+      const { latitude, longitude, ...publicCreator } = creator;
+      const meta = discoveryMetaForChallenge(
+        { discoveryLat, discoveryLng, creator: { latitude, longitude } }, lat, lng,
+      );
+      return { row: { ...row, creator: publicCreator }, meta };
+    });
 
     const sorted = sortChallengesByDiscovery(decorated).slice(0, limit);
 
     if (sorted.length > 0) {
-      const challenges = sorted.map(({ row, meta }) => {
-        // Strip geo PII from creator before returning.
-        const { latitude: _lat, longitude: _lng, ...safeCreator } = row.creator;
-        void _lat; void _lng;
-        return { ...row, creator: safeCreator, discovery: meta };
-      });
+      // The public endpoint accepts arbitrary origins. Return ranking, not
+      // per-player distances that could be combined to recover a location.
+      const challenges = sorted.map(({ row }) => row);
 
       return Response.json({
         challenges,

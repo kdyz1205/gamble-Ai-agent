@@ -60,7 +60,7 @@ interface SignupInput {
 
 // Historical credential addresses can contain uppercase letters. Never pick an
 // arbitrary owner if multiple legacy accounts normalize to the same address.
-async function emailOwners(db: Prisma.TransactionClient, email: string) {
+async function emailOwners(db: Pick<Prisma.TransactionClient, "$queryRaw">, email: string) {
   return db.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM "User" WHERE lower(btrim(email)) = ${email} LIMIT 2
   `;
