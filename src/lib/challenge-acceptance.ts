@@ -6,6 +6,7 @@ import { completeOraclePrompt } from "./llm-router";
 import { DEFAULT_LLM_PROVIDER_ID, getProviderById } from "./llm-providers";
 import { withAiContext } from "./ai-governance";
 import { QUIZ_RULE_VERSION } from "./quiz/quiz-bank";
+import { blockedForNewMatch, MATCH_UNAVAILABLE } from "./user-blocks";
 
 const acceptanceInclude = {
   creator: { select: { id: true, username: true, image: true } },
@@ -46,6 +47,9 @@ export async function acceptChallengeAtomic(challengeId: string, userId: string)
       ["creator", "opponent"].includes(participant.role) && ["pending", "accepted"].includes(participant.status));
     if ((!existing && competitors.length >= challenge.maxParticipants) || competitors.filter((participant) => participant.status === "accepted").length >= challenge.maxParticipants) {
       return { ok: false, status: 409, error: "Challenge is full" };
+    }
+    if (await blockedForNewMatch(tx, userId, [challenge.creatorId, ...competitors.map(p => p.userId)])) {
+      return { ok: false, status: 403, error: MATCH_UNAVAILABLE };
     }
     const user = await tx.user.findUnique({ where: { id: userId }, select: { username: true, credits: true } });
     if (!user) return { ok: false, status: 404, error: "User not found" };

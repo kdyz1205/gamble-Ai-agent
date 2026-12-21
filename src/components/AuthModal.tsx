@@ -1,5 +1,6 @@
 "use client";
 import {interfaceCopy} from "@/lib/interface-copy";
+import {nativeApp} from "@/lib/native-permissions";
 import {SumText,SumLanguageSwitch,useSumLanguage} from "@/components/locale/SumLanguage";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -327,7 +328,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                   </div>
                 )}
 
-                {/* Google Sign In */}
+                {!nativeApp() && <>
                 <motion.button
                   type="button"
                   onClick={handleGoogleLogin}
@@ -369,6 +370,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                   <div className="flex-1 h-px" style={{ background: NAVY_FAINT }} />
                 </div>
 
+                </>}
                 {/* Error */}
                 <AnimatePresence>
                   {error && (

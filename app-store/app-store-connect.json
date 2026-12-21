@@ -7,11 +7,10 @@
   "privacyPolicyUrl": "https://summoner.world/privacy",
   "supportUrl": "https://summoner.world/support",
   "marketingUrl": "https://summoner.world/enter",
-  "reviewNotes": "Summon World is a social challenge platform for creating Quests with friends, submitting proof, and receiving an AI-assisted result. No real-money gambling is offered; credits are in-app points only and have no cash redemption value. App Review can create a normal email/password account or use the demo account supplied in App Store Connect. UGC moderation is available through Report content, Block a user, and support@summoner.world.",
+  "reviewNotes": "Summon World is for creating Quests with friends, submitting proof and reviewing an AI-assisted result. No real-money gambling is offered. Credits cannot be purchased or redeemed for money. App Review needs a dedicated demo account to sign in from Profile. Tap Start a Quest, describe a challenge, confirm the rules and publish a free invitation. A second account is needed to accept and play. Use Profile to find Help & Support and Settings. Settings includes the privacy policy and account deletion requests.",
   "demoAccount": {
-    "email": "appreview@summoner.world",
-    "passwordSecret": "APP_REVIEW_DEMO_PASSWORD",
-    "status": "set in App Store Connect before binary submission"
+    "status": "unverified",
+    "requiredAccess": "Verify two independent review accounts and an invitation or existing match on the submitted build. Supply credentials privately in App Store Connect."
   },
   "moderation": {
     "reportContent": true,
@@ -23,11 +22,24 @@
     "dataLinkedToUser": [
       "Email Address",
       "User ID",
-      "User Generated Content"
+      "Photos or Videos",
+      "Audio Data",
+      "Gameplay Content",
+      "Other User Content",
+      "Customer Support",
+      "Product Interaction"
     ],
     "purposes": [
-      "App Functionality",
-      "Developer Communications"
+      "App Functionality"
+    ]
+  },
+  "submission": {
+    "status": "draft",
+    "pendingChecks": [
+      "Confirm the app record, localized listing, categories, screenshots, rights, age rating, export compliance, availability and review contact in App Store Connect.",
+      "Review final privacy answers for the hosted app and third parties, including audio retention, location precision if enabled, linked identifiers, AI sharing and tracking. Publish the confirmed privacy answers in App Store Connect.",
+      "Verify working review credentials, an end-to-end Quest, support inbox delivery, content filtering, report handling, user blocking and account deletion completion on the production build.",
+      "Validate the signed build on an iPhone and verify its processing status in App Store Connect."
     ]
   }
 }

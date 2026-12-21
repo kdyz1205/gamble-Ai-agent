@@ -7,6 +7,7 @@ import { signOut, useSession } from "next-auth/react";
 import AuthModal from "@/components/AuthModal";
 import { IosAction, IosArt, IosFrame, IosIcon, IosQuestCard, visuals } from "./IOSAppUI";
 import { InstallApp } from "../InstallApp";
+import AccountDeletion from "./AccountDeletion";
 import {useOwnQuests,useCreditBalance,useEvidenceGallery} from "./IOSAppData";
 import IOSDailyRituals, {useDeviceRituals} from "./IOSDailyRituals";
 import {SumText,useSumLanguage,translated,selectSumLanguage} from "@/components/locale/SumLanguage";
@@ -295,7 +296,7 @@ export function StatsScreen() {
 
 export function SettingsScreen() {
   const language=useSumLanguage();
-  const {status}=useSession();
+  const {status,data:session}=useSession();
   const [appearance,setAppearance]=useState<"light"|"night">("light");
   const [reduced,setReduced]=useState(false);
   const [ready,setReady]=useState(false);
@@ -365,6 +366,7 @@ export function SettingsScreen() {
         en="Native push delivery is not yet connected. No alerts are promised."
         zh="尚未连接原生推送服务，目前不保证收到提醒。"/></p>
     </section>
+    {status==="authenticated"&&session?.user?.id&&<AccountDeletion key={session.user.id}/>}
     {status==="authenticated"&&<button type="button" className="ios-signout"
       onClick={()=>void signOut({callbackUrl:"/app/today"})}>
       <SumText en="Sign out" zh="退出登录"/>

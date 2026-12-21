@@ -1,4 +1,5 @@
 import prisma from "@/lib/db";
+import { BLOCK_ACTION } from "./user-blocks";
 import type { NearbyQuery } from "./request-input";
 
 export type NearbyUser = {
@@ -26,6 +27,11 @@ export async function findNearbyUsers(userId: string, query: NearbyQuery): Promi
         )))) AS distance
       FROM "User" u
       WHERE u.id <> ${userId}
+        AND NOT EXISTS (
+          SELECT 1 FROM "AuditLog" b WHERE b.action = ${BLOCK_ACTION}
+            AND ((b."actorUserId" = ${userId} AND b."targetUserId" = u.id)
+              OR (b."targetUserId" = ${userId} AND b."actorUserId" = u.id))
+        )
         AND u.latitude BETWEEN -90.0 AND 90.0
         AND u.longitude BETWEEN -180.0 AND 180.0
     ) ranked

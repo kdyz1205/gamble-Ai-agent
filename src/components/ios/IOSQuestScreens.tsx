@@ -1,4 +1,5 @@
 "use client";
+import {allowNativeProcessing} from "@/lib/native-permissions";
 
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from "react";
 import {isConfirmedEvidenceSubmission} from "@/lib/evidence-client";
@@ -192,6 +193,7 @@ function EvidenceAddContent({id,returnTo}:{id?:string;returnTo?:string}) {
   const alreadySubmitted=Boolean(quest?.evidence?.some(p=>p.userId===session?.user?.id));
   const save=async()=>{
     if(!quest||closed||quest.status!=="live"||!accepted||!textAllowed||!note.trim()||saving.current||!mounted.current)return;
+    if(!allowNativeProcessing("proof",language))return;
     saving.current=true;setBusy(true);setSubmitError("");
     try{
       const result=await api.submitEvidence(quest.id,{type:"text",description:note.trim()});

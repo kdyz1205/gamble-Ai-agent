@@ -1,6 +1,7 @@
 import { pageInteger } from "@/lib/request-input";
 import { NextRequest } from "next/server";
 import prisma from "@/lib/db";
+import { blockedPeerIds, excludeBlockedQuests, personalQuests } from "@/lib/user-blocks";
 import { getAuthUser, unauthorized, noCredits } from "@/lib/auth";
 import { createChallengeForUser, ChallengeCreationInputError, ChallengeCreationCreditsError } from "@/lib/challenge-creation";
 
@@ -16,17 +17,14 @@ export async function GET(req: NextRequest) {
   const user = await getAuthUser();
   if (mine && !user) return unauthorized();
 
-  const where: Record<string, unknown> = { isPublic: true, visibility: "public" };
-  if (status) where.status = status;
-  if (type)   where.type = type;
-  if (mine && user) {
-    delete where.isPublic;
-    delete where.visibility;
-    where.OR = [
-      { creatorId: user.userId },
-      { participants: { some: { userId: user.userId } } },
-    ];
-  }
+  const blocked = user ? await blockedPeerIds(user.userId) : [];
+  const where = {
+    ...(mine && user
+      ? personalQuests(user.userId, blocked)
+      : { isPublic: true, visibility: "public", ...excludeBlockedQuests(blocked) }),
+    ...(status ? { status } : {}),
+    ...(type ? { type } : {}),
+  };
 
   const [challenges, total] = await Promise.all([
     prisma.challenge.findMany({

@@ -6,6 +6,7 @@ on:
       - "ios/**"
       - "ios-shell/**"
       - "scripts/ios-*.cjs"
+      - "scripts/ios-upload.sh"
       - "scripts/test-ios-*.cjs"
       - "scripts/ios-*.swift"
       - "src/components/ios/**"
@@ -42,6 +43,14 @@ on:
         description: 'Full HTTPS Vercel preview URL ending in /app, only for preview beta'
         required: false
         type: string
+      build_number:
+        description: 'Optional unique CFBundleVersion. Required when checking an existing build.'
+        required: false
+        type: string
+      status_only:
+        description: 'Check processing without signing or uploading again'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -70,6 +79,8 @@ jobs:
           test -f ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
           npm run ios:sync
           node scripts/test-ios-target.cjs
+          bash -n scripts/ios-upload.sh
+          node --test scripts/test-ios-upload.cjs
           node scripts/test-ios-bundle.cjs
           npm run ios:doctor
           test -f ios/App/App/public/index.html
@@ -99,101 +110,49 @@ jobs:
   signed-app-store-export:
     name: Signed iOS export for TestFlight review
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 65
     if: github.event_name == 'workflow_dispatch'
+    needs: unsigned-ios-archive
+    environment: ${{ inputs.app_target == 'production' && 'Production' || 'Preview' }}
+    concurrency:
+      group: ios-app-store-connect
+      cancel-in-progress: false
     env:
       SUM_IOS_TARGET: ${{ inputs.app_target }}
-      SUM_IOS_APP_URL: ${{ inputs.app_target == 'preview' && inputs.preview_url || 'https://summoner.world/app' }}
-      APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
-      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      SUM_IOS_APP_URL: ${{ inputs.app_target == 'production' && 'https://summoner.world/app' || inputs.preview_url }}
+      SUM_IOS_BUILD_NUMBER: ${{ inputs.build_number }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: "npm"
-      - name: Require Apple signing authorization
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -n "$APP_STORE_CONNECT_API_KEY_BASE64" || { echo 'Missing App Store Connect signing credential'; exit 1; }
-          test -n "$APP_STORE_CONNECT_KEY_ID" || { echo 'Missing App Store Connect key ID'; exit 1; }
-          test -n "$APP_STORE_CONNECT_ISSUER_ID" || { echo 'Missing App Store Connect issuer ID'; exit 1; }
-          test -n "$APPLE_TEAM_ID" || { echo 'Missing Apple Developer team ID'; exit 1; }
-      - name: Gate signed export on a working authorized App route
-        shell: bash
-        run: |
-          set -euo pipefail
-          node scripts/ios-verify-target.cjs
-          curl --fail --silent --show-error --location --max-time 20 -o /dev/null "${SUM_IOS_APP_URL%/}/today"
-          echo 'IOS_APP_TARGET_HTTP_VERIFIED'
-      - name: Select App Store supported Xcode 26
+      - name: Prepare app before making Apple credentials available
+        if: inputs.status_only != true
         shell: bash
         run: |
           set -euo pipefail
           matching=(/Applications/Xcode_26*.app)
-          test -d "${matching[0]}" || { echo 'Xcode 26 is required for App Store uploads'; exit 1; }
+          test -d "${matching[0]}" || { echo 'Xcode 26 is required'; exit 1; }
           sudo xcode-select --switch "${matching[0]}/Contents/Developer"
-          xcodebuild -version | grep 'Xcode 26'
-      - name: Install and sync native App
+          bash scripts/ios-upload.sh --prepare
+      - name: Validate signed IPA and confirm Apple build processing
         shell: bash
-        run: |
-          set -euo pipefail
-          npm ci
-          node scripts/test-ios-xcodeproj-integrity.cjs
-          if [[ "$SUM_IOS_TARGET" == 'preview' ]]; then
-            PREVIEW_HOST=$(node -p 'new URL(process.env.SUM_IOS_APP_URL).hostname')
-            /usr/libexec/PlistBuddy -c "Set :WKAppBoundDomains:0 $PREVIEW_HOST" ios/App/App/Info.plist
-          fi
-          npm run ios:sync
-          node scripts/ios-check-bundle.cjs --prepare
-          npm run ios:doctor
-      - name: Install App Store Connect API key
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p ios/build/private_keys
-          printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | base64 -D > "ios/build/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
-          chmod 600 "ios/build/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
-      - name: Build signed archive
-        shell: bash
-        run: |
-          npm run ios:archive -- \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "ios/build/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8" \
-            -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
-            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
-          node scripts/ios-check-bundle.cjs ios/build/SummonWorld.xcarchive/Products/Applications/App.app
-      - name: Export signed App Store/TestFlight IPA
-        shell: bash
-        run: |
-          npm run ios:export -- \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "ios/build/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8" \
-            -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
-            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
-          find ios/build/AppStore -name '*.ipa' | grep -q .
-      - name: Upload signed build to App Store Connect for TestFlight processing
-        shell: bash
-        run: |
-          set -euo pipefail
-          IPA=$(find ios/build/AppStore -maxdepth 2 -type f -name '*.ipa' -print -quit)
-          test -n "$IPA"
-          mkdir -p "$HOME/.appstoreconnect/private_keys"
-          install -m 600 "ios/build/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8" "$HOME/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
-          xcrun altool --upload-app --type ios --file "$IPA" \
-            --apiKey "$APP_STORE_CONNECT_KEY_ID" \
-            --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
-          echo 'APP_STORE_CONNECT_BINARY_UPLOADED_FOR_PROCESSING'
+        env:
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash scripts/ios-upload.sh ${{ inputs.status_only && '--status' || '--sign-prepared' }}
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: SummonWorld-Signed-AppStore-Export
-          path: ios/build/AppStore/*.ipa
+          name: SummonWorld-Apple-Processing
+          path: ios/build/processing-*.json
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: warn
 
   simulator-smoke:
     name: Boot iPhone Simulator and verify Quest action (${{ matrix.target }})

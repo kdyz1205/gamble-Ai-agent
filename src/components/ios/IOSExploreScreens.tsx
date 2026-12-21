@@ -32,7 +32,25 @@ function classify(title:string,type:string) {
 
 export function DiscoverScreen() {
   const language=useSumLanguage();
+  const {data:session}=useSession();
+  const [blocking,setBlocking]=useState(false);
+  const [feedback,setFeedback]=useState("");
+  const blockLock=useRef(false);
   const {quests,loading,error,refresh}=useOpenQuests();
+  const block=async(id:string,name:string)=>{
+    if(blockLock.current||!window.confirm(translated(language,
+      `Block @${name}? This hides their open Quests and prevents new matches. Existing matches stay active.`,
+      `屏蔽 @${name}？这会隐藏对方的公开挑战并阻止新匹配。已有对局不受影响。`)))return;
+    blockLock.current=true;setBlocking(true);setFeedback("");
+    try{
+      const response=await fetch("/api/support/report",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({kind:"block_user",targetUserId:id})});
+      const data=await response.json();
+      if(!response.ok||!data?.blocked||!data?.ok||!data?.reportId)throw new Error("Unconfirmed block");
+      setFeedback(translated(language,"User blocked.","已屏蔽该用户。"));refresh();
+    }catch{setFeedback(translated(language,"Could not confirm the block. Try again.","未能确认屏蔽，请重试。"));}
+    finally{blockLock.current=false;setBlocking(false);}
+  };
   const params=useSearchParams();
   const {category:filter,query:search}=discoverySelection(params);
   const returnTo=discoveryHref(filter,search);
@@ -80,7 +98,15 @@ export function DiscoverScreen() {
         description={translated(language,"No public open Quests right now. Be the one who starts something.","暂时没有开放的 Quest，来发起第一个吧。")}
         action={translated(language,"Create a Quest","创建 Quest")} href="/app/create"/>) :
       <><p className="ios-discovery-count" role="status">{language==="zh"?`当前列表中有 ${visible.length} 个匹配结果`:`${visible.length} matching Quests in this list`}</p>
-      <div className="ios-list">{visible.map(q=><IosQuestCard key={q.id} challenge={q} returnTo={returnTo}/>)}</div></>}
+      <div className="ios-list">{visible.map(q=><div key={q.id}>
+        <IosQuestCard challenge={q} returnTo={returnTo}/>
+        {session?.user?.id&&q.creator?.id&&session.user.id!==q.creator.id&&
+          <button type="button" className="ios-text-link" style={{minHeight:44,overflowWrap:"anywhere"}} disabled={blocking}
+            onClick={()=>void block(q.creator.id,q.creator.username)}>
+            {translated(language,"Block","屏蔽")} @{q.creator.username}
+          </button>}
+      </div>)}</div></>}
+    {feedback&&<p role="status" className="ios-message">{feedback}</p>}
     <IosAction href="/app/community" secondary><SumText en="See community activity" zh="查看社区动态"/></IosAction>
   </IosFrame>;
 }

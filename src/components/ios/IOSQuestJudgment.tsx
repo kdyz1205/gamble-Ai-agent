@@ -1,4 +1,6 @@
 "use client";
+import {allowNativeProcessing} from "@/lib/native-permissions";
+import {useSumLanguage} from "@/components/locale/SumLanguage";
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -37,6 +39,7 @@ function proofComplete(quest: ChallengeData): boolean {
  * A recommendation is never called a settlement; no XP or item ownership is claimed.
  */
 export default function IOSQuestJudgment({ quest, userId, onUpdated }: Props) {
+  const language=useSumLanguage();
   const creator = userId === quest.creatorId;
   const accepted = quest.participants.some(p => p.user.id === userId &&
     p.status === "accepted" && ["creator", "opponent"].includes(p.role));
@@ -123,6 +126,7 @@ export default function IOSQuestJudgment({ quest, userId, onUpdated }: Props) {
   async function runJudge() {
     if (!canStart || busy || jobId || needsCredits ||
         (reviewCost > 0 && !agreedCost)) return;
+    if(!allowNativeProcessing("review",language))return;
     setError("");
     setNotice("Submitting both proof records to the referee…");
     setBusy(true);

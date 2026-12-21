@@ -24,8 +24,8 @@ test("pending support submission is single-owner and cannot erase edits made in 
   });
   await page.goto(`${BASE}/support`);
   const form = page.locator("form").filter({ has: page.getByLabel("What happened?") });
-  await form.getByLabel("Request type").selectOption("block_user");
-  await expect(form.getByLabel("Request type").locator('option:checked')).toHaveText("Request a user block");
+  await form.getByLabel("Request type").selectOption("support_request");
+  await expect(form.getByLabel("Request type").locator('option:checked')).toHaveText("Support request");
   await form.getByLabel("What happened?").fill("Synthetic report for the in-flight submission boundary.");
   await form.getByRole("button", { name: "Send report" }).click();
   await expect.poll(() => writes).toBe(1);

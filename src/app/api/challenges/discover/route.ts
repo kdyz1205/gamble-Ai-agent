@@ -1,6 +1,8 @@
 import { pageInteger } from "@/lib/request-input";
 import { NextRequest } from "next/server";
 import prisma from "@/lib/db";
+import { getAuthUser } from "@/lib/auth";
+import { blockedPeerIds, excludeBlockedQuests } from "@/lib/user-blocks";
 import {
   discoveryMetaForChallenge,
   sortChallengesByDiscovery,
@@ -43,11 +45,17 @@ export async function GET(req: NextRequest) {
     Math.abs(lat) <= 90 &&
     Math.abs(lng) <= 180;
 
+  const user = await getAuthUser();
+  const where = {
+    status: ChallengeStatus.open, isPublic: true, visibility: "public",
+    ...excludeBlockedQuests(user ? await blockedPeerIds(user.userId) : []),
+  };
+  const headers = { "Cache-Control": "private, no-store" };
   // ── Level 1: precise geo sort ─────────────────────────────────────────────
   if (hasGeo) {
     // Fetch a larger pool so we can sort by distance then trim.
     const pool = await prisma.challenge.findMany({
-      where: { status: ChallengeStatus.open, isPublic: true, visibility: "public" },
+      where,
       include: {
         ...CHALLENGE_SELECT,
         // Include creator geo fields for distance calc only — stripped below.
@@ -92,13 +100,13 @@ export async function GET(req: NextRequest) {
         challenges,
         discoveryLevel: "precise",
         levelMessage: "Challenges sorted by distance from your location.",
-      });
+      }, { headers });
     }
   }
 
   // ── Level 2: global fallback ──────────────────────────────────────────────
   const globalRows = await prisma.challenge.findMany({
-    where: { status: ChallengeStatus.open, isPublic: true, visibility: "public" },
+    where,
     include: CHALLENGE_SELECT,
     orderBy: [{ stake: "desc" }, { createdAt: "desc" }],
     take: limit,
@@ -110,5 +118,5 @@ export async function GET(req: NextRequest) {
     levelMessage: hasGeo
       ? "No nearby challenges found — showing top open challenges globally."
       : "Showing top open challenges globally.",
-  });
+  }, { headers });
 }

@@ -20,7 +20,7 @@ export default function SupportPage() {
           {
             title: "Block a user",
             body: [
-              "Block a user requests can be sent through the in-app form or to support@summoner.world with the username or profile link. We can restrict matching, discovery, or direct participation while the in-app control is being expanded.",
+              "Sign in, choose Block a user below and enter their exact username. You can also block the creator from Discover. This hides their open Quests and prevents new matches. Existing match records remain available for proof and review.",
             ],
           },
           {

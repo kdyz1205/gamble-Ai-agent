@@ -4,6 +4,16 @@ import path from "node:path";
 
 const root = process.cwd();
 
+test.use({
+  baseURL: process.env.TEST_BASE_URL ?? "http://localhost:3000",
+  viewport: { width: 390, height: 844 },
+  hasTouch: true,
+  isMobile: true,
+  locale: "en-US",
+  video: "off",
+  ...(process.env.TEST_BROWSER_CHANNEL ? { channel: process.env.TEST_BROWSER_CHANNEL } : {}),
+});
+
 async function readText(relativePath: string) {
   return readFile(path.join(root, relativePath), "utf8");
 }
@@ -44,7 +54,12 @@ test.describe("iOS App Store compliance artifacts", () => {
     expect(supportForm).toContain('fetch("/api/support/report"');
     expect(supportRoute).toContain("prisma.auditLog.create");
     expect(supportRoute).toContain("support.report_content");
-    expect(supportRoute).toContain("support.block_user");
+    expect(supportRoute).toContain("await blockUser(");
+    const blocks = await readText("src/lib/user-blocks.ts");
+    expect(blocks).toContain("support.block_user");
+    expect(blocks).toContain("targetUserId: target.id");
+    expect(await readText("src/app/api/challenges/discover/route.ts")).toContain("excludeBlockedQuests(");
+    expect(await readText("src/lib/challenge-acceptance.ts")).toContain("await blockedForNewMatch(");
   });
 
   test("keeps App Store Connect metadata aligned with the native shell", async () => {
@@ -55,6 +70,8 @@ test.describe("iOS App Store compliance artifacts", () => {
       supportUrl?: string;
       reviewNotes?: string;
       moderation?: Record<string, unknown>;
+      demoAccount?: Record<string, unknown>;
+      submission?: { status: string; pendingChecks: string[] };
     };
 
     expect(metadata.appName).toBe("Summon World");
@@ -65,6 +82,12 @@ test.describe("iOS App Store compliance artifacts", () => {
     expect(metadata.reviewNotes).toContain("No real-money gambling");
     expect(metadata.reviewNotes).toContain("creating Quests with friends");
     expect(metadata.reviewNotes).toContain("AI-assisted result");
+    expect(metadata.demoAccount).not.toHaveProperty("password");
+    expect(metadata.demoAccount).not.toHaveProperty("email");
+    expect(metadata.submission?.pendingChecks).toContainEqual(expect.stringMatching(/privacy answers/));
+    if (metadata.demoAccount?.status !== "verified") {
+      expect(metadata.submission?.status).toBe("draft");
+    }
     expect(metadata.moderation).toMatchObject({
       reportContent: true,
       blockUser: true,
@@ -84,9 +107,61 @@ test.describe("iOS App Store compliance artifacts", () => {
     expect(workflow).toContain("runs-on: macos-15");
     expect(workflow).toContain("npm run ios:sync");
     expect(workflow).toContain("npm run ios:archive:unsigned");
-    expect(workflow).toContain("npm run ios:archive");
-    expect(workflow).toContain("npm run ios:export");
+    expect(workflow).toContain("if: github.event_name == 'workflow_dispatch'");
+    expect(workflow).toContain("needs: unsigned-ios-archive");
+    expect(workflow).toContain("bash scripts/ios-upload.sh");
+    expect(workflow).toContain("--sign-prepared");
     expect(workflow).toContain("actions/upload-artifact");
-    expect(workflow).toContain("app-store-connect");
+    const upload = await readText("scripts/ios-upload.sh");
+    let offset = 0;
+    for (const step of [
+      "node scripts/ios-upload.cjs preflight",
+      "npm run ios:archive --",
+      "npm run ios:export --",
+      "codesign --verify --strict",
+      "xcrun altool --validate-app",
+      "node scripts/ios-upload.cjs target",
+      "xcrun altool --upload-app",
+      "node scripts/ios-upload.cjs status",
+    ]) {
+      const start = upload.indexOf(step, offset);
+      expect(start, `Missing or out of sequence: ${step}`).toBeGreaterThanOrEqual(offset);
+      offset = start + step.length;
+    }
+    expect(workflow).toContain("node --test scripts/test-ios-upload.cjs");
+  });
+
+  test("browser checks deployment identity and signed-out privacy boundaries", async ({ request }) => {
+    const release = await request.get("/api/version");
+    expect(release.status()).toBe(200);
+    expect(release.headers()["cache-control"]).toContain("no-store");
+    const version = await release.json();
+    expect(["production", "preview", "development"]).toContain(version.environment);
+    if (version.environment !== "development" || version.commit !== null) {
+      expect(version.commit).toMatch(/^[0-9a-f]{40}$/);
+    }
+    expect((await request.get("/api/account/deletion")).status()).toBe(401);
+  });
+
+  test("browser opens account settings and the report and block forms from the privacy policy", async ({ page }) => {
+    const settings = await page.goto("/app/settings");
+    expect(settings?.status()).toBe(200);
+    await expect(page.getByTestId("account-deletion")).toHaveCount(0);
+    const privacy = page.locator('.ios-setting[href="/privacy"]');
+    await privacy.tap();
+    await expect(page.getByRole("heading", { name: "Privacy Policy", exact: true })).toBeVisible();
+    await expect(page.locator("article")).toContainText("withdraw a pending request");
+    await page.getByRole("link", { name: "Manage account or request deletion" }).tap();
+    await expect(page).toHaveURL(/\/app\/settings$/);
+    await privacy.tap();
+    await page.getByRole("link", { name: "Open support form" }).tap();
+    await expect(page.getByRole("heading", { name: "Support and Safety" })).toBeVisible();
+    const kind = page.getByRole("combobox", { name: "Request type" });
+    await kind.selectOption("block_user");
+    await expect(page.getByLabel("Exact username")).toBeVisible();
+    await kind.selectOption("report_content");
+    await expect(page.getByLabel("What happened?")).toBeVisible();
+    await page.getByRole("navigation", { name: "App policies" }).getByRole("link", { name: "Terms" }).tap();
+    await expect(page.getByRole("heading", { name: "Terms of Use" })).toBeVisible();
   });
 });

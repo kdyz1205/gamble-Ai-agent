@@ -1,4 +1,5 @@
 import prisma from "./db";
+import { unsafeQuestText, UNSAFE_CONTENT_MESSAGE } from "./quest-content";
 import { AuditActions } from "./audit-log";
 import { QUIZ_RULE_VERSION } from "./quiz/quiz-bank";
 import { isEvidenceUrlAllowed, isYouTubeUrl } from "./media/evidence-url";
@@ -15,6 +16,7 @@ function evidenceInput(raw: unknown) {
   for (const field of ["url", "description"] as const) {
     if (body[field] !== undefined && body[field] !== null && typeof body[field] !== "string") throw new EvidenceSubmissionError(`${field} must be a string or null`, 400);
   }
+  if (unsafeQuestText(type, body.description)) throw new EvidenceSubmissionError(UNSAFE_CONTENT_MESSAGE, 400);
   if (typeof body.url === "string" && body.url.trim()
     && (!isEvidenceUrlAllowed(body.url.trim()) || isYouTubeUrl(body.url.trim()))) {
     throw new EvidenceSubmissionError("Proof must link a direct public HTTPS media file or use an upload", 400);
