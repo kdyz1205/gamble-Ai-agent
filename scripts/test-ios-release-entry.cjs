@@ -163,6 +163,36 @@ test("wrong source, pull requests, unprotected refs and access-policy drift cann
     assert.equal(r.stdout,"");
   }
 });
+test("App Store export signs without requesting a development profile or a registered phone", () => {
+  const script = readFileSync(join(__dirname, "ios-upload.sh"), "utf8");
+  const start = script.indexOf("auth=(");
+  const end = script.indexOf("ipas=(", start);
+  assert.ok(start > 0 && end > start);
+  const commands = script.slice(start, end);
+  const shell = process.platform === "win32" ? join(process.env.ProgramFiles, "Git", "bin", "bash.exe") : "bash";
+  const input = [
+    "set -eu",
+    'key="fake key.p8"; tmp="private path"; APPLE_TEAM_ID=FIXTURE123; SUM_IOS_BUILD_NUMBER=123.4.5',
+    "APP_STORE_CONNECT_KEY_ID=FIXTURE456; APP_STORE_CONNECT_ISSUER_ID=issuer",
+    'node() { :; }; plutil() { echo "plutil $*"; }',
+    'npm() { echo "$* options=${SUM_IOS_EXPORT_OPTIONS:-}"; }',
+    commands,
+  ].join("\n");
+  const run = spawnSync(shell, ["--noprofile","--norc","-s"], {encoding:"utf8",input});
+  assert.equal(run.status, 0, run.stderr);
+  const lines = run.stdout.split("\n");
+  const archiveArgs = lines.find(l => l.startsWith("run ios:archive --"));
+  assert.match(archiveArgs, /CODE_SIGNING_ALLOWED=NO/);
+  assert.match(archiveArgs, /CODE_SIGNING_REQUIRED=NO/);
+  assert.match(archiveArgs, /CURRENT_PROJECT_VERSION=123\.4\.5/);
+  assert.doesNotMatch(archiveArgs, /allowProvisioningUpdates|authenticationKey|fake key/);
+  assert.ok(lines.some(l=>l.includes("plutil -insert teamID -string FIXTURE123 -o private path/ExportOptions.plist ios/App/ExportOptions.plist")));
+  const exportArgs = lines.find(l => l.startsWith("run ios:export --"));
+  assert.match(exportArgs, /-allowProvisioningUpdates -authenticationKeyPath fake key.p8/);
+  assert.match(exportArgs, /options=private path\/ExportOptions.plist/);
+  assert.doesNotMatch(exportArgs, /CODE_SIGNING_ALLOWED=NO/);
+  assert.ok(require("../package.json").scripts["ios:export"].includes('"${SUM_IOS_EXPORT_OPTIONS:-ios/App/ExportOptions.plist}"'));
+});
 test("signed export alone receives the four Apple secrets after the verified archive", () => {
   assert.deepEqual(workflow.on.push,{tags});
   assert.ok(workflow.on.workflow_dispatch);

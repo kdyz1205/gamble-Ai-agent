@@ -69,14 +69,17 @@ fi
 [[ "${APPLE_TEAM_ID:-}" =~ ^[A-Z0-9]{10}$ ]] || { echo 'Missing Apple Developer team' >&2; exit 1; }
 node scripts/ios-upload.cjs preflight "$key"
 auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID")
-npm run ios:archive -- "${auth[@]}" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$SUM_IOS_BUILD_NUMBER"
+# A development-signed archive requires a registered device. Sign for distribution
+# at export instead, keeping the release team out of the checked-in plist.
+npm run ios:archive -- CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" CURRENT_PROJECT_VERSION="$SUM_IOS_BUILD_NUMBER"
 verify_bundle() {
   node scripts/ios-check-bundle.cjs "$1"
   plutil -convert json -o "$tmp/info.json" "$1/Info.plist"
   node scripts/ios-upload.cjs bundle "$tmp/info.json"
 }
 verify_bundle ios/build/SummonWorld.xcarchive/Products/Applications/App.app
-npm run ios:export -- "${auth[@]}"
+plutil -insert teamID -string "$APPLE_TEAM_ID" -o "$tmp/ExportOptions.plist" ios/App/ExportOptions.plist
+SUM_IOS_EXPORT_OPTIONS="$tmp/ExportOptions.plist" npm run ios:export -- "${auth[@]}"
 ipas=(ios/build/AppStore/*.ipa)
 [[ "${#ipas[@]}" == 1 && -f "${ipas[0]}" ]]
 ipa="${ipas[0]}"
