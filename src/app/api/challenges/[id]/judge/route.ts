@@ -17,12 +17,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (challenge.creatorId !== user.userId) return Response.json({ error: "Only the creator can trigger judgment" }, { status: 403 });
   const body = await readOptionalJsonObject(req);
   if (!body) return Response.json({ error: "A JSON object is required" }, { status: 400 });
+  if (body.deadlineOnly !== undefined && typeof body.deadlineOnly !== "boolean") {
+    return Response.json({ error: "deadlineOnly must be a boolean" }, { status: 400 });
+  }
   const tierId = ([1, 2, 3].includes(Number(body.tier)) ? Number(body.tier) : 1) as TierId;
   try {
     const result = await executeChallengeJudgment(id, tierId, {
       providerId: typeof body.providerId === "string" ? body.providerId : undefined,
       model: typeof body.model === "string" ? body.model : undefined,
       allowLive: true,
+      deadlineOnly: body.deadlineOnly === true,
     });
     if (!result.ok) {
       if ("skipped" in result) {

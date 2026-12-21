@@ -1,4 +1,5 @@
 import { parseProofDeadline } from "../proof-deadline";
+import { unsafeQuestText, UNSAFE_CONTENT_MESSAGE } from "../quest-content";
 /**
  * Agent Orchestrator — tool implementations.
  *
@@ -14,6 +15,7 @@ import { parseProofDeadline } from "../proof-deadline";
  * credits.ts atomic helpers.
  */
 import prisma from "@/lib/db";
+import { blockedPeerIds, excludeBlockedQuests } from "@/lib/user-blocks";
 import { submitChallengeEvidence, EvidenceSubmissionError } from "@/lib/evidence-submission";
 import { acceptChallenge } from "@/lib/challenge-acceptance";
 import { executeChallengeJudgment } from "@/lib/challenge-judgment";
@@ -50,6 +52,7 @@ async function createChallengeTool(ctx: ToolContext, args: Record<string, unknow
   const judgeRule = String(draft.judgeRule ?? args.judgeRule ?? "");
   const timeWindow = String(draft.timeWindow ?? args.timeWindow ?? "");
   const participants = String(draft.participants ?? args.participants ?? "").trim();
+  if (unsafeQuestText(title, proposition, judgeRule)) return { ok: false, error: UNSAFE_CONTENT_MESSAGE };
   // Default challenges to PUBLIC so /markets actually has something to show
   // and strangers can find + accept. Agent can override with isPublic=false
   // if the user explicitly says "just me and my friend" / "private".
@@ -331,6 +334,7 @@ async function findOpenMarketsTool(ctx: ToolContext, args: Record<string, unknow
   const typeFilter = typeof args.type === "string" ? args.type : undefined;
   const markets = await prisma.challenge.findMany({
     where: {
+      AND: excludeBlockedQuests(await blockedPeerIds(ctx.userId)),
       status: "open",
       isPublic: true,
       // Don't suggest user's own markets
@@ -380,6 +384,7 @@ async function matchMeTool(ctx: ToolContext, args: Record<string, unknown>): Pro
   // Pick one — newest-first, not user's own, not full.
   const candidate = await prisma.challenge.findFirst({
     where: {
+      AND: excludeBlockedQuests(await blockedPeerIds(ctx.userId)),
       status: "open",
       isPublic: true,
       creatorId: { not: ctx.userId },

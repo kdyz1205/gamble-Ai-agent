@@ -1,4 +1,5 @@
 "use client";
+import {allowNativeProcessing} from "@/lib/native-permissions";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {useSumLanguage} from "@/components/locale/SumLanguage";
@@ -273,6 +274,7 @@ function EvidenceUploaderContent({challengeId,evidenceType,onSubmitted,ownerId}:
     if (invalid) { setError(invalid); return; }
     if (f && f.size > 80 * 1024 * 1024) { setError("Proof files must be 80 MB or smaller. Trim the clip before uploading."); return; }
 
+    if(!allowNativeProcessing("proof",language))return;
     saveOwner.current=true;
     setSubmitting(true);
     setError("");
@@ -488,7 +490,9 @@ function EvidenceUploaderContent({challengeId,evidenceType,onSubmitted,ownerId}:
         style={{ color: NAVY, border: `1.5px solid ${NAVY_FAINT}`, borderRadius: "16px", minHeight: 80 }}
       />
 
-      <p id={fieldId+"-privacy"} className="proof-helper">{t("Keep the original agreed rules. Do not include passwords or private access links.")}</p>
+      <p id={fieldId+"-privacy"} className="proof-helper">
+        {t("Public quest proof is visible to everyone. Anyone with an uploaded file’s link may open it. Keep private information out of your proof.")}
+      </p>
       {/* Upload progress */}
       {uploading && (
         <div className="mt-3">

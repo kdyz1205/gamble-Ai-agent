@@ -2,10 +2,11 @@ import { getServerSession } from "next-auth";
 import { NextRequest } from "next/server";
 import { authOptions } from "@/lib/auth-options";
 import prisma from "@/lib/db";
+import { blockUser, BLOCK_ACTION } from "@/lib/user-blocks";
 
 const actionByKind = {
   report_content: "support.report_content",
-  block_user: "support.block_user",
+  block_user: BLOCK_ACTION, // support.block_user requires two verified user IDs.
   support_request: "support.support_request",
 } as const;
 
@@ -38,14 +39,27 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: "Choose report_content, block_user, or support_request" }, { status: 400 });
   }
 
-  if (reason.length < 10) {
+  if (kind !== "block_user" && reason.length < 10) {
     return Response.json({ error: "Add at least 10 characters explaining the request" }, { status: 400 });
   }
 
   const session = await getServerSession(authOptions).catch(() => null);
-  const actorUserId = session?.user && "id" in session.user ? String(session.user.id) : undefined;
+  const actorUserId = session?.user && "id" in session.user && typeof session.user.id === "string"
+    ? session.user.id : undefined;
 
   try {
+    if (kind === "block_user") {
+      const headers = { "Cache-Control": "private, no-store" };
+      if (!actorUserId) return Response.json({ error: "Unauthorized" }, { status: 401, headers });
+      const origin = req.headers.get("origin");
+      if ((origin && origin !== new URL(req.url).origin) ||
+          req.headers.get("content-type")?.split(";")[0].trim() !== "application/json") {
+        return Response.json({ error: "Same-origin JSON required" }, { status: 403, headers });
+      }
+      const result = await blockUser(actorUserId, record);
+      if (!result.ok) return Response.json({ error: result.error }, { status: result.status, headers });
+      return Response.json(result, { headers });
+    }
     const auditLog = await prisma.auditLog.create({
       data: {
         action: actionByKind[kind],

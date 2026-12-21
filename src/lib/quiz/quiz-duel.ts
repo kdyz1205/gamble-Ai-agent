@@ -9,6 +9,7 @@
 import {createHash} from "node:crypto";
 import type {Prisma} from "@/generated/prisma/client";
 import prisma from "@/lib/db";
+import {blockedForNewMatch,blockedPeerIds,MATCH_UNAVAILABLE} from "@/lib/user-blocks";
 import {assertChallengeTransition} from "@/lib/challenge-state-machine";
 import {ChallengeStatus} from "@/lib/enums";
 import {
@@ -130,6 +131,7 @@ export async function createQuizDuel(userId:string,raw:unknown){
           select:{id:true,username:true}});
         if(!invitee)fail(404,"Invited username does not exist");
         if(invitee.id===userId)fail(400,"You cannot challenge yourself");
+        if(await blockedForNewMatch(tx,userId,[invitee.id]))fail(403,MATCH_UNAVAILABLE);
       }
       const openUntil=new Date(Date.now()+QUIZ_JOIN_WINDOW_MS);
       const challenge=await tx.challenge.create({data:{
@@ -219,6 +221,8 @@ export async function getQuizDuelView(challengeIdRaw:unknown,userId:string){
   if(!participant&&!invited&&duel.status!=="open")
     fail(403,"Only accepted competitors can see this Quiz");
   const joined=Boolean(participant&&["accepted","completed"].includes(participant.status));
+  if(!joined&&(await blockedPeerIds(userId)).includes(duel.challenge.creatorId))
+    fail(403,MATCH_UNAVAILABLE);
   const canJoin=duel.status==="open"&&!joined&&
     (!duel.invitedUserId||invited)&&
     (!duel.challenge.deadline||duel.challenge.deadline.getTime()>Date.now());
@@ -306,6 +310,7 @@ export async function acceptQuizDuel(challengeIdRaw:unknown,userId:string){
       fail(409,"This Quiz seat is not available");
     if(challenge.participants.some(p=>p.role==="opponent"&&p.userId!==userId))
       fail(409,"The opponent seat is already reserved");
+    if(await blockedForNewMatch(tx,userId,[challenge.creatorId]))fail(403,MATCH_UNAVAILABLE);
     const startedAt=new Date();
     const expiresAt=new Date(startedAt.getTime()+QUIZ_PLAY_WINDOW_MS);
     if(existing)await tx.participant.update({

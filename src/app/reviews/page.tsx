@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
+import { SumText } from "@/components/locale/SumLanguage";
 import Link from "next/link";
 import * as api from "@/lib/api-client";
 import type { ReviewQueueItem } from "@/lib/api-client";
@@ -18,6 +20,15 @@ const COLORS = {
 };
 
 export default function ReviewQueuePage() {
+  const { data, status } = useSession();
+  if (status === "loading") return <p role="status" className="p-6"><SumText en="Checking account…" zh="正在确认账号…"/></p>;
+  if (!data?.user?.id) return <main className="p-6">
+    <Link href="/app/profile"><SumText en="Sign in with a reviewer account" zh="请登录有复核权限的账号"/></Link>
+  </main>;
+  return <ReviewQueue key={data.user.id}/>;
+}
+
+function ReviewQueue() {
   const [reviews, setReviews] = useState<ReviewQueueItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -31,6 +42,7 @@ export default function ReviewQueuePage() {
       const result = await api.getReviewQueue("pending");
       setReviews(result.reviews);
     } catch (caught) {
+      setReviews([]);
       setError(caught instanceof Error ? caught.message : "Could not load review queue");
     } finally {
       setLoading(false);
@@ -68,18 +80,19 @@ export default function ReviewQueuePage() {
         <header className="flex items-center justify-between gap-3">
           <div>
             <p className="text-xs font-black uppercase tracking-widest" style={{ color: COLORS.peachText }}>Reviewer portal</p>
-            <h1 className="mt-1 text-2xl font-extrabold" style={{ color: COLORS.navy }}>Proof review queue</h1>
+            <h1 className="mt-1 text-2xl font-extrabold" style={{ color: COLORS.navy }}><SumText en="Proof review queue" zh="证据复核队列"/></h1>
           </div>
-          <Link href="/markets" className="rounded-full bg-white px-4 py-2 text-xs font-bold" style={{ color: COLORS.navy, border: `1px solid ${COLORS.border}` }}>
-            Back to quests
+          <Link href="/app/profile" className="rounded-full bg-white px-4 py-2 text-xs font-bold" style={{ color: COLORS.navy, border: `1px solid ${COLORS.border}` }}>
+            <SumText en="Back to profile" zh="返回我的"/>
           </Link>
         </header>
 
         {error && <p role="alert" className="rounded-2xl p-4 text-sm font-bold" style={{ background: COLORS.rose, color: COLORS.roseText }}>{error}</p>}
+        {error && !busyId && <button type="button" className="rounded-full bg-white px-4 py-3" onClick={() => {setLoading(true); void load();}}><SumText en="Refresh queue" zh="刷新队列"/></button>}
         {loading && <p className="text-sm font-bold" style={{ color: COLORS.muted }}>Loading real proof and verdict records…</p>}
         {!loading && !error && reviews.length === 0 && (
           <p className="rounded-3xl bg-white p-8 text-center text-sm font-bold" style={{ color: COLORS.muted, border: `1px solid ${COLORS.border}` }}>
-            No pending reviews.
+            <SumText en="No pending reviews." zh="暂无待复核的挑战。"/>
           </p>
         )}
 

@@ -83,6 +83,25 @@ test("App: two-player proof, guarded referee, consented deadline verdict, no cou
     await expect(invitation).toHaveURL(/\/app\/quest\?id=/);
     await invitation.close();
 
+    // A newer open invitation must stay listed behind a live, accepted match.
+    const newer = await createFree(creator.context, "New invitation " + tag);
+    const home = await creator.context.newPage();
+    const personal = home.waitForResponse(r => r.url().includes("/api/challenges?mine=true"));
+    await home.goto(base + "/app/today");
+    const list = await personal;
+    expect(list.status()).toBe(200);
+    expect(list.headers()["cache-control"]).toContain("no-store");
+    const rows = (await list.json()).challenges;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].creator).not.toHaveProperty("credits");
+    const next = home.locator(".ios-command-next");
+    await expect(next.getByTestId("ios-quest-card")).toHaveCount(2);
+    await expect(next.getByTestId("ios-quest-card").nth(1)).toHaveAttribute("href", new RegExp(newer));
+    await next.getByRole("link", { name: /Open Quest .* Check Proof/ }).click();
+    await expect(home).toHaveURL(base + "/app/quest?id=" + proofQuest);
+    await expect(home.getByRole("link", { name: "Submit your proof" })).toBeVisible();
+    await home.close();
+
     for (const [participant, note] of [[creator, "Creator wrote own observation"], [friend, "Friend wrote own observation"]] as const) {
       const page = await participant.context.newPage();
       await page.goto(base + "/app/quest?id=" + proofQuest);
@@ -100,6 +119,11 @@ test("App: two-player proof, guarded referee, consented deadline verdict, no cou
     const creatorPage = await creator.context.newPage();
     await creatorPage.goto(base + "/app/quest?id=" + proofQuest);
     await expect(creatorPage.getByTestId("ios-judge-gate")).toBeVisible();
+    const stale = await creator.context.request.post(base + "/api/challenges/" + proofQuest + "/judge", {
+      data: { tier: 1, deadlineOnly: true },
+    });
+    expect(stale.status()).toBe(409);
+    expect((await stale.json()).error).toMatch(/Both players submitted proof/);
     const trigger = creatorPage.getByTestId("ios-run-judge");
     await expect(trigger).toBeEnabled();
     await expect(trigger).toHaveText(/free/i);
@@ -191,11 +215,16 @@ test("App: two-player proof, guarded referee, consented deadline verdict, no cou
       'UPDATE "Challenge" SET deadline=NOW()-INTERVAL \'1 minute\',status=$2 WHERE id=$1',
       [deadlineQuest, "judging"],
     );
-    const deadlineDecision = await creator.context.request.post(base + "/api/challenges/" + deadlineQuest + "/judge", {
-      data: { tier: 1 },
-    });
+    const expired = await creator.context.newPage();
+    await expired.goto(base + "/app/quest?id=" + deadlineQuest);
+    const decision = expired.waitForResponse(r => r.url().endsWith("/" + deadlineQuest + "/judge") && r.request().method() === "POST");
+    await expired.getByTestId("deadline-verdict").click();
+    const deadlineDecision = await decision;
+    expect(deadlineDecision.request().postDataJSON().deadlineOnly).toBe(true);
     expect(deadlineDecision.status(), await deadlineDecision.text()).toBe(200);
-    expect((await deadlineDecision.json()).judgment.winnerId).toBeNull();
+    expect(await deadlineDecision.json()).toMatchObject({creditsUsed:0,judgment:{winnerId:null,method:"rules"}});
+    await expect(expired.getByTestId("ios-verdict-ready")).toBeVisible();
+    await expired.close();
 
     for (const participant of [creator, friend]) {
       const page = await participant.context.newPage();

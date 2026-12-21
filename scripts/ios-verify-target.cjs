@@ -1,7 +1,7 @@
 /**
  * Strict beta target validator: prevents a signed iOS bundle from silently
  * pointing to an attacker or an unreviewed domain.
- * APP_STORE_TEST_TARGET can be 'preview' or 'production'.
+ * SUM_IOS_TARGET can be 'preview' or 'production'.
  */
 function validate(mode, raw) {
   if(mode !== "preview" && mode !== "production")throw Error("Unknown iOS release target");
@@ -19,6 +19,11 @@ function validate(mode, raw) {
   return {mode,url:url.toString().replace(/\/$/,""),hostname:url.hostname};
 }
 
+function configuredTarget() {
+  return validate(process.env.SUM_IOS_TARGET || "production",
+    process.env.SUM_IOS_APP_URL || "https://summoner.world/app");
+}
+
 if(require.main===module){
   try{
     const result=validate(process.env.SUM_IOS_TARGET,process.env.SUM_IOS_APP_URL);
@@ -28,4 +33,4 @@ if(require.main===module){
     process.exitCode=1;
   }
 }
-module.exports={validate};
+module.exports={validate, configuredTarget};

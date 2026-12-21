@@ -1,4 +1,5 @@
 "use client";
+import {allowNativeProcessing} from "@/lib/native-permissions";
 import {interfaceCopy} from "@/lib/interface-copy";
 import {SumText,useSumLanguage} from "@/components/locale/SumLanguage";
 
@@ -53,6 +54,7 @@ export function QuizVoiceInput({value,onChange,onResult,disabled=false}:{
   const start=async()=>{
     setError("");
     if(disabled||busy||recording)return;
+    if(!allowNativeProcessing("voice",uiLanguage))return;
     if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==="undefined"){
       setError("This device cannot record audio. Type your Quiz request instead.");
       return;

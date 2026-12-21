@@ -13,5 +13,5 @@ export async function GET(req: NextRequest) {
   const requested = req.nextUrl.searchParams.get("status") ?? "pending";
   const status = ["pending", "processing", "resolved", "expired", "all"].includes(requested) ? requested : "pending";
   const reviews = await listReviewQueue(status);
-  return Response.json({ reviews });
+  return Response.json({ reviews }, { headers: { "Cache-Control": "private, no-store" } });
 }

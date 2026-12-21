@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Summon World</string>
+    <string name="welcome">Ready for a Quest?</string>
+    <string name="summary">Create a challenge with a friend or check your latest results.</string>
+    <string name="open">Open Summon World</string>
+    <string name="create">Start a Quest</string>
+    <string name="evidence">Proof Vault</string>
+    <string name="offline">You’re offline</string>
+    <string name="reconnect">Connect to the internet and try again to open the page you selected.</string>
+    <string name="need_browser">Browser unavailable</string>
+    <string name="enable_browser">Enable a browser to open summoner.world, then try again.</string>
+    <string name="retry">Try again</string>
+</resources>

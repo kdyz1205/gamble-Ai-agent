@@ -47,7 +47,8 @@ export default function QuizArenaParticles({phase,paused=false}:{phase:Phase;pau
     if(!canvas)return;
     const arena=canvas.closest<HTMLElement>(".ios-quiz-arena");
     const ctx=canvas.getContext("2d",{alpha:true,desynchronized:true});
-    if(!ctx||!arena)return;
+    if(!arena)return;
+    if(!ctx){arena.dataset.vfx="static";return;}
 
     const blue=createSprite("#9bdeff");
     const gold=createSprite("#ffe5a0");
@@ -58,6 +59,7 @@ export default function QuizArenaParticles({phase,paused=false}:{phase:Phase;pau
     let visible=true,disposed=false;
     let width=0,height=0,scale=1;
     let frameId=0,timerId=0;
+    let restTimer=0,resting=false;
     let rate=coarse?30:45;
     let activeSprites=coarse?36:58;
     let slowFrames=0,frameSamples=0;
@@ -74,7 +76,7 @@ export default function QuizArenaParticles({phase,paused=false}:{phase:Phase;pau
       if(timerId){window.clearTimeout(timerId);timerId=0;}
     }
     function allowed(){
-      return !disposed&&!paused&&visible&&!document.hidden&&!reduced()&&!saveData&&
+      return !disposed&&!paused&&!resting&&visible&&!document.hidden&&!reduced()&&!saveData&&
         width>=30&&height>=30;
     }
     function measure(){
@@ -138,42 +140,58 @@ export default function QuizArenaParticles({phase,paused=false}:{phase:Phase;pau
       }
       timerId=window.setTimeout(()=>{
         timerId=0;
+        // A preference can change while waiting for the next frame. Update
+        // the CSS fallback too, even if the media-query event hasn't fired.
         if(allowed())frameId=requestAnimationFrame(draw);
+        else if(!disposed)sync();
       },Math.max(0,1000/rate-8));
     }
     function sync(){
       stop();
+      window.clearTimeout(restTimer);
       measure();
       if(allowed()){
         arena!.dataset.vfx="canvas";
         arena!.dataset.vfxQuality=rate===20?"adaptive":"balanced";
         frameId=requestAnimationFrame(draw);
+        // Keep the opening flourish, then stop both the draw loop and the CSS
+        // effects. Room updates and the answer deadline are independent.
+        restTimer=window.setTimeout(()=>{resting=true;sync();},8000);
       }else{
         arena!.dataset.vfx="static";
         ctx!.clearRect(0,0,width,height);
       }
     }
+    function wake(){
+      resting=false;
+      sync();
+    }
     const observer=typeof IntersectionObserver==="function"?
       new IntersectionObserver(entries=>{
         visible=Boolean(entries[0]?.isIntersecting);
-        sync();
+        wake();
       },{threshold:.03}):null;
     observer?.observe(canvas);
     const resize=typeof ResizeObserver==="function"?
       new ResizeObserver(sync):null;
     resize?.observe(canvas);
-    document.addEventListener("visibilitychange",sync);
-    window.addEventListener("sum-ios-preferences-changed",sync);
+    arena.addEventListener("pointerdown",wake);
+    arena.addEventListener("keydown",wake);
+    document.addEventListener("visibilitychange",wake);
+    window.addEventListener("sum-ios-preferences-changed",wake);
     window.addEventListener("resize",sync);
-    reducedMedia.addEventListener?.("change",sync);
+    reducedMedia.addEventListener?.("change",wake);
     sync();
     return ()=>{
       disposed=true;stop();
+      window.clearTimeout(restTimer);
       observer?.disconnect();resize?.disconnect();
-      document.removeEventListener("visibilitychange",sync);
-      window.removeEventListener("sum-ios-preferences-changed",sync);
+      arena.removeEventListener("pointerdown",wake);
+      arena.removeEventListener("keydown",wake);
+      document.removeEventListener("visibilitychange",wake);
+      window.removeEventListener("sum-ios-preferences-changed",wake);
       window.removeEventListener("resize",sync);
-      reducedMedia.removeEventListener?.("change",sync);
+      reducedMedia.removeEventListener?.("change",wake);
       ctx.clearRect(0,0,width,height);
       if(arena.dataset.vfx)delete arena.dataset.vfx;
       if(arena.dataset.vfxQuality)delete arena.dataset.vfxQuality;

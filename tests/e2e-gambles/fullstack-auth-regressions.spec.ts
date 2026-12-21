@@ -57,12 +57,28 @@ test("closing sign-in invalidates a delayed completion instead of navigating the
 
 test("successful sign-in preserves a same-origin Quest destination", async ({ page }) => {
   await prepare(page);
-  await page.route("**/api/auth/callback/credentials", (route) => route.fulfill({ json: { url: `${BASE}/app/today` } }));
+  let signedIn = false;
+  await page.route("**/api/auth/session", route => route.fulfill({ json: signedIn ?
+    { user: { id: "login-fixture", email: "ui-regression@example.invalid" } } : {} }));
+  await page.route("**/api/auth/callback/credentials", route => {
+    signedIn = true;
+    return route.fulfill({ json: { url: `${BASE}/app/today` } });
+  });
   const target = "/app/quiz?id=auth_return_fixture_20261027";
   await page.goto(`${BASE}/auth/signin?callbackUrl=${encodeURIComponent(BASE + target)}`);
   await fill(page);
   await page.getByRole("button", { name: "Sign In", exact: true }).click();
   await expect(page).toHaveURL(BASE + target);
+});
+
+test("a 200 with no stored session leaves the sign-in form open", async ({ page }) => {
+  await prepare(page);
+  await page.route("**/api/auth/callback/credentials", route => route.fulfill({ json: { url: BASE + "/app/today" } }));
+  await page.goto(BASE + "/auth/signin");
+  await fill(page);
+  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Sign-in did not complete");
+  await expect(page).toHaveURL(BASE + "/auth/signin");
 });
 
 test("legacy authentication endpoints return explicit non-success responses over HTTP", async ({ request }) => {

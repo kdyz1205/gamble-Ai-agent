@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.application' version '8.10.1'
+}
+
+// CI resolves the project's Ready preview from GitHub. Never accept an origin
+// from an intent or persist a preview host in release builds.
+def previewHost = providers.environmentVariable('SUM_ANDROID_PREVIEW_HOST').orElse('summoner.world').get()
+if (previewHost != 'summoner.world' && !(previewHost ==~ /stubborn-git-[a-z0-9-]+-kdyz1205s-projects\.vercel\.app/)) {
+    throw new GradleException('Unrecognized Summon Android preview host')
+}
+
+android {
+    namespace 'com.summonworld.app'
+    compileSdk 36
+    buildFeatures { buildConfig = true }
+
+    defaultConfig {
+        applicationId 'com.summonworld.app'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+        buildConfigField 'String', 'ORIGIN', '"https://summoner.world"'
+    }
+
+    // A disposable signing key and separate package protect production installs.
+    buildTypes {
+        preview {
+            initWith release
+            applicationIdSuffix '.preview'
+            buildConfigField 'String', 'ORIGIN', '"https://' + previewHost + '"'
+            signingConfig signingConfigs.debug
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.browser:browser:1.8.0'
+}

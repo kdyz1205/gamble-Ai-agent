@@ -1,4 +1,5 @@
 import { parseProofDeadline } from "./proof-deadline";
+import { unsafeQuestText, UNSAFE_CONTENT_MESSAGE } from "./quest-content";
 import prisma from "./db";
 import { AuditActions } from "./audit-log";
 import { QUIZ_RULE_VERSION } from "./quiz/quiz-bank";
@@ -39,6 +40,9 @@ function creationInput(raw: unknown) {
   }
   for (const field of ["aiReview", "isPublic"] as const) {
     if (body[field] !== undefined && typeof body[field] !== "boolean") throw new ChallengeCreationInputError(`${field} must be a boolean`);
+  }
+  if (unsafeQuestText(body.title, ...Object.values(text), ...Object.values(required))) {
+    throw new ChallengeCreationInputError(UNSAFE_CONTENT_MESSAGE);
   }
   let deadlineDate: Date | null = null;
   if (text.deadline) {

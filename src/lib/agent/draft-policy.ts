@@ -1,10 +1,10 @@
 import { parseProofDeadline } from "../proof-deadline";
+import { unsafeQuestText } from "../quest-content";
 import type { DraftState, RawAgentResponse } from "./types";
 
 const SHORT_SCORED_SPORT = /\b(badminton|table tennis|ping[- ]?pong|tennis|pickleball|volleyball)\b|羽毛球|乒乓球|网球|匹克球|排球/i;
 const MOOD_OR_GREETING = /^(?:hi|hello|hey|你好|嗨|哈喽|喂|我(?:好|很)?(?:饿|累|困|烦)|i['’]?m\s+(?:hungry|tired|bored|sad))\s*[!！?.。]*$/i;
 const UNJUDGEABLE = /who(?:'s| is)\s+(?:cooler|better looking|handsomer)|谁(?:更|最)(?:帅|酷|好看)|谁是最好的人/i;
-const UNSAFE = /一口气.*(?:啤酒|白酒|酒)|(?:chug|speed[- ]?drink).*(?:beer|alcohol|liquor)|自残|打架|斗殴|self[- ]?harm/i;
 
 function cleanText(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
@@ -183,7 +183,7 @@ export function buildDeterministicAgentResponse(message: string, previous: Draft
       agentAction: "refuse_or_redirect", draftPatch: { readyToPublish: false }, toolName: null, toolArgs: null,
     };
   }
-  if (UNSAFE.test(userText)) {
+  if (unsafeQuestText(userText)) {
     return {
       userVisibleReply: chinese ? "这个玩法有受伤风险，我不能把它发布成挑战。可以改成安全的非酒精、非接触版本。" : "That version has a meaningful injury risk, so I can't publish it. We can switch to a safe, non-alcohol, non-contact version.",
       agentAction: "refuse_or_redirect", draftPatch: { safetyNotes: ["Unsafe version blocked; use a non-alcohol, non-contact alternative."], readyToPublish: false }, toolName: null, toolArgs: null,

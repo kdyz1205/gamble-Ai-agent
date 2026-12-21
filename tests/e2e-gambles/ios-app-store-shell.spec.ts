@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import capacitor from "../../capacitor.config";
+import { validate } from "../../scripts/ios-verify-target.cjs";
 
 const root = process.cwd();
 
@@ -25,20 +28,33 @@ test.describe("iOS App Store shell", () => {
     expect(packageJson.scripts?.["ios:archive"]).toContain("xcodebuild");
     expect(packageJson.scripts?.["ios:export"]).toContain("-exportArchive");
 
-    const capacitorConfig = await readText("capacitor.config.ts");
-    expect(capacitorConfig).toContain('appId: "com.summonworld.app"');
-    expect(capacitorConfig).toContain('appName: "Summon World"');
-    expect(capacitorConfig).toContain('url: "https://summoner.world"');
-    expect(capacitorConfig).toContain('iosScheme: "summonworld"');
-
-    const generatedCapacitorConfig = await readText("ios/App/App/capacitor.config.json");
-    expect(generatedCapacitorConfig).toContain('"url": "https://summoner.world"');
+    const production = validate("production", "https://summoner.world/app");
+    expect(capacitor).toMatchObject({
+      appId: "com.summonworld.app",
+      appName: "Summon World",
+      ios: { limitsNavigationsToAppBoundDomains: true },
+      server: {
+        url: production.url,
+        allowNavigation: [production.hostname],
+        iosScheme: "summonworld",
+        cleartext: false,
+        errorPath: "index.html",
+      },
+    });
+    expect(() => validate("production", "https://summoner.world/enter")).toThrow();
+    expect(() => validate("production", "https://summoner.world.invalid/app")).toThrow();
+    const checks = execFileSync(process.execPath, ["scripts/test-ios-bundle.cjs", "--source-only"], {
+      cwd: root, encoding: "utf8",
+    });
+    expect(checks).toContain("IOS_PRIVACY_PASS");
+    expect(checks).toContain("IOS_SOURCE_GATES_PASS");
 
     const exportOptions = await readText("ios/App/ExportOptions.plist");
     expect(exportOptions).toContain("<key>method</key>");
     expect(exportOptions).toContain("<string>app-store-connect</string>");
     expect(exportOptions).toContain("<key>signingStyle</key>");
     expect(exportOptions).toContain("<string>automatic</string>");
+    expect(exportOptions).toMatch(/<key>manageAppVersionAndBuildNumber<\/key>\s*<false\/>/);
 
     const infoPlist = await readText("ios/App/App/Info.plist");
     expect(infoPlist).toContain("<key>CFBundleDisplayName</key>");

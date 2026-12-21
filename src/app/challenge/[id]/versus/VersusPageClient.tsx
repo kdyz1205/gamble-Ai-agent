@@ -9,6 +9,8 @@ import { useSession } from "next-auth/react";
 import * as api from "@/lib/api-client";
 import type { ChallengeDetail } from "@/lib/api-client";
 import { readOracleLlmPrefs } from "@/lib/oracle-prefs";
+import { allowNativeProcessing } from "@/lib/native-permissions";
+import { useSumLanguage } from "@/components/locale/SumLanguage";
 import { upload as blobUpload } from "@vercel/blob/client";
 import ParticleBackground from "@/components/ParticleBackground";
 import VerdictReviewControls from "@/components/VerdictReviewControls";
@@ -256,6 +258,7 @@ function PlayerSide({
    MAIN COMPONENT
    ════════════════════════════════════════════════════ */
 export default function VersusPageClient({ challengeId }: { challengeId: string }) {
+  const language = useSumLanguage();
   const { data: session, update: updateSession } = useSession();
   const uid = (session?.user as { id?: string; credits?: number } | undefined)?.id;
   const credits = (session?.user as { credits?: number } | undefined)?.credits ?? 0;
@@ -374,6 +377,7 @@ export default function VersusPageClient({ challengeId }: { challengeId: string 
     const invalid = proofInputError(challenge.evidenceType, { fileType: file.type });
     if (invalid) { showNote(invalid, "error"); return false; }
     if (file.size > 80 * 1024 * 1024) { showNote("Proof files must be 80 MB or smaller. Trim the clip before uploading.", "error"); return false; }
+    if (!allowNativeProcessing("proof", language)) return false;
     setBusy(true);
     setNote("");
     const hint = "Configure S3 or Vercel Blob, or paste a public https URL.";
@@ -428,6 +432,7 @@ export default function VersusPageClient({ challengeId }: { challengeId: string 
     if (!challenge || !uid || !pasteUrl.trim()) return;
     const invalid = proofInputError(challenge.evidenceType, { url: pasteUrl.trim() });
     if (invalid) { showNote(invalid, "error"); return; }
+    if (!allowNativeProcessing("proof", language)) return;
     setBusy(true);
     setNote("");
     try {
@@ -454,11 +459,13 @@ export default function VersusPageClient({ challengeId }: { challengeId: string 
       showNote(`Need ${cost} credits for ${TIER_LABEL[tier]}. You have ${credits}.`, "error");
       return;
     }
+    const deadlineOnly = deadlineExpired && !bothHaveProofRows;
+    if (!deadlineOnly && !allowNativeProcessing("review", language)) return;
     setBusy(true);
     setNote("");
     try {
       const prefs = readOracleLlmPrefs();
-      await api.judgeChallenge(challenge.id, tier, {
+      await api.judgeChallenge(challenge.id, tier, deadlineOnly ? { deadlineOnly: true } : {
         providerId: prefs.providerId,
         ...(prefs.model ? { model: prefs.model } : {}),
       });
@@ -478,6 +485,7 @@ export default function VersusPageClient({ challengeId }: { challengeId: string 
       showNote(`Need ${cost} credits for ${TIER_LABEL[tier]}. You have ${credits}.`, "error");
       return;
     }
+    if (!allowNativeProcessing("review", language)) return;
     setBusy(true);
     setNote("");
     try {

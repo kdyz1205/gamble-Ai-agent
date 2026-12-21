@@ -1,13 +1,15 @@
 "use client";
 import {interfaceCopy} from "@/lib/interface-copy";
+import {nativeApp} from "@/lib/native-permissions";
+import { CANONICAL_SITE_ORIGIN } from "@/lib/canonical-host";
 import {SumText,SumLanguageSwitch,useSumLanguage} from "@/components/locale/SumLanguage";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { signIn } from "next-auth/react";
+import { getSession, signIn, useSession } from "next-auth/react";
 import { createPortal } from "react-dom";
 import PicoFamiliar from "@/components/familiar/PicoFamiliar";
-import { createAuthAttemptController, credentialsSignInSucceeded, safeAuthReturnTo } from "@/lib/auth-client-flow";
+import { createAuthAttemptController, credentialsSignInSucceeded, googleCompletionUrl, isBlockedWebview, matchesLoginSession } from "@/lib/auth-client-flow";
 
 interface Props {
   open: boolean;
@@ -16,6 +18,7 @@ interface Props {
   onBeforeRedirect?: () => void;
   initialMode?: "login" | "register";
   returnTo?: string;
+  signInError?: string;
 }
 
 // Shared Summoners World storybook palette — also used by /enter and /app.
@@ -31,8 +34,9 @@ const PINK = "var(--storybook-blush)";
 const ROSE_BG = "#fff0ed";
 const ROSE_TEXT = "#94473E";
 
-export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, initialMode = "register", returnTo }: Props) {
+export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, initialMode = "login", returnTo, signInError }: Props) {
   const fieldId=useId();
+  const { data: existingSession } = useSession();
   const uiLanguage=useSumLanguage();
   const t=(text:string)=>interfaceCopy(uiLanguage,text);
   const [mode, setMode] = useState<"login" | "register">(initialMode);
@@ -45,6 +49,8 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
   const [mounted, setMounted] = useState(false);
   const [webviewWarning, setWebviewWarning] = useState(false);
   const [webviewCopyNotice, setWebviewCopyNotice] = useState("");
+  const [google, setGoogle] = useState<"loading" | "available" | "unavailable" | "offline">("loading");
+  const [retryProviders, setRetryProviders] = useState(0);
   const [attempts] = useState(createAuthAttemptController);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelPending = useCallback(() => {
@@ -61,6 +67,29 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
   // Showing the dialog only after hydration avoids React hydration error #418.
   useEffect(() => setMounted(true), []);
 
+  useEffect(() => {
+    if (!open || nativeApp()) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      controller.abort();
+      setGoogle("offline");
+    }, 8000);
+    setGoogle("loading");
+    fetch("/api/auth/providers", { signal: controller.signal, cache: "no-store", redirect: "error" })
+      .then(async response => {
+        if (!response.ok) throw new Error("Sign-in methods unavailable");
+        const methods = await response.json();
+        if (!controller.signal.aborted) {
+          setGoogle(methods?.google?.id === "google" && methods.google.type === "oauth" ? "available" : "unavailable");
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setGoogle("offline");
+      })
+      .finally(() => clearTimeout(timeout));
+    return () => { clearTimeout(timeout); controller.abort(); };
+  }, [open, retryProviders]);
+
   // Reset transient state whenever modal closes so re-opening gives a clean slate
   // (fixes "modal closed but stuck" — old success/error/loading flags could keep
   // the overlay visible).
@@ -72,6 +101,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
       setSuccess(false);
       setWebviewWarning(false);
       setWebviewCopyNotice("");
+      setGoogle("loading");
     } else {
       setMode(initialMode);
     }
@@ -85,30 +115,8 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
     return () => window.removeEventListener("keydown", onEscape);
   }, [open, closeDialog]);
 
-  /**
-   * Detect in-app webviews where Google blocks OAuth ("disallowed_useragent"
-   * — Google's 2022+ policy to prevent OAuth token interception by embedded
-   * browsers). Users who tapped the link from Messages / WeChat / Weibo /
-   * Slack / Instagram / FB Messenger / Line / QQ / TikTok / a QR-code
-   * preview get hit by this. The only real fix is to open the URL in the
-   * actual OS browser.
-   */
-  const isBlockedWebview = (): boolean => {
-    if (typeof navigator === "undefined") return false;
-    const ua = navigator.userAgent || "";
-    // Classic in-app webview signatures
-    if (/FB_IAB|FBAN|FBAV|Instagram|Line\/|MicroMessenger|QQBrowser|Weibo|Twitter|TikTok|Snapchat/i.test(ua)) return true;
-    // iOS WKWebView — an app embeds Safari's engine but without the URL bar
-    // Heuristic: iPhone/iPad + "AppleWebKit" but NO "Safari/" token means webview
-    if (/(iPhone|iPad|iPod)/i.test(ua) && !/Safari\//i.test(ua)) return true;
-    // Android Chrome WebView
-    if (/\bwv\b/.test(ua)) return true;
-    return false;
-  };
-
-
   const handleGoogleLogin = async () => {
-    if (!open) return;
+    if (!open || nativeApp() || google !== "available") return;
     if (isBlockedWebview()) {
       setWebviewWarning(true);
       return;
@@ -121,13 +129,20 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
       // NextAuth owns state and PKCE cookies. Do not try to clear them from JS.
       onBeforeRedirect?.();
       const fromAuthPage = window.location.pathname.startsWith("/auth/");
-      const fallback = fromAuthPage ? "/app/today" : `${window.location.pathname}${window.location.search}`;
-      const callbackUrl = safeAuthReturnTo(returnTo ?? fallback, window.location.origin);
+      const fallback = fromAuthPage ? "/app/today" : window.location.href;
+      const callbackUrl = googleCompletionUrl(returnTo ?? fallback, window.location.origin);
       await signIn("google", { callbackUrl }, { prompt: "select_account" });
+      // signIn resolves before navigation finishes. Keep the button locked so
+      // a second tap cannot overwrite state or PKCE ahead of the first return.
+      if (attempts.current(attempt)) closeTimer.current = setTimeout(() => {
+        if (!attempts.current(attempt)) return;
+        attempts.finish(attempt);
+        setLoading(false);
+        setError(t("Google sign-in could not start. Please try again."));
+      }, 15000);
     } catch {
-      if (attempts.current(attempt)) setError("Google sign-in could not start. Please try again.");
-    } finally {
       if (attempts.current(attempt)) {
+        setError(t("Google sign-in could not start. Please try again."));
         attempts.finish(attempt);
         setLoading(false);
       }
@@ -153,15 +168,25 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
     try {
       const res = await signIn("credentials", {
         redirect: false,
-        email,
+        // NextAuth parses ?error from its returned URL, even on a successful
+        // login. Never pass through the previous Google error or Quest params.
+        // The caller handles navigation after verifying the actual session.
+        callbackUrl: "/app/today",
+        email: email.trim(),
         password,
         username: mode === "register" ? username : undefined,
         action: mode,
       });
       if (!attempts.current(attempt)) return;
       if (!credentialsSignInSucceeded(res)) {
-        setError(res?.error === "CredentialsSignin" ? "Invalid credentials"
-          : res?.error || "Sign-in did not complete. Please try again.");
+        setError(t(res?.error === "CredentialsSignin" ? "Invalid credentials"
+          : res?.error || "Sign-in did not complete. Please try again."));
+        return;
+      }
+      const session = await getSession({ broadcast: false });
+      if (!attempts.current(attempt)) return;
+      if (!matchesLoginSession(session, email)) {
+        setError(t("Sign-in did not complete. Please try again."));
         return;
       }
       setSuccess(true);
@@ -171,8 +196,8 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
         closeDialog();
       }, 900);
       onSuccess();
-    } catch (err) {
-      if (attempts.current(attempt)) setError(err instanceof Error ? err.message : "Something went wrong");
+    } catch {
+      if (attempts.current(attempt)) setError(t("Sign-in did not complete. Please try again."));
     } finally {
       if (attempts.current(attempt)) {
         attempts.finish(attempt);
@@ -182,7 +207,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
   };
 
   const inputClass =
-    "w-full px-4 py-3 text-sm font-medium bg-white placeholder:text-slate-400 placeholder:font-normal focus:outline-none transition-colors";
+    "w-full px-4 py-3 text-base sm:text-sm font-medium bg-white placeholder:text-slate-400 placeholder:font-normal focus:outline-none transition-colors";
   const inputStyle: React.CSSProperties = {
     color: NAVY,
     borderRadius: "16px",
@@ -191,6 +216,9 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
   };
 
   if (!mounted) return null;
+  const preview = window.location.hostname.endsWith(".vercel.app");
+  const native = nativeApp();
+  const googleUnavailable = google === "unavailable" || (preview && signInError === "OAuthSignin");
 
   return createPortal(
     <AnimatePresence>
@@ -228,17 +256,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
               aria-modal="true"
               aria-labelledby="summon-auth-title"
             >
-              {/* Floating candy orbs in card bg */}
-              <div
-                className="absolute -top-6 -right-6 w-28 h-28 rounded-full opacity-60 pointer-events-none"
-                style={{ background: PINK, filter: "blur(24px)" }}
-              />
-              <div
-                className="absolute -bottom-8 -left-6 w-32 h-32 rounded-full opacity-50 pointer-events-none"
-                style={{ background: PEACH, filter: "blur(26px)" }}
-              />
-
-              <div className="relative p-6 sm:p-7">
+              <div className="relative p-6 pt-3 sm:p-7 sm:pt-4">
                 <button type="button" className="sum-auth-close" aria-label={t("Close sign-in")} onClick={closeDialog}>×</button>
                 <div className="sum-auth-language"><SumLanguageSwitch surface="auth"/></div>
                 {/* Success overlay */}
@@ -273,7 +291,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                 </AnimatePresence>
 
                 {/* Header */}
-                <div className="text-center mb-6">
+                <div className="text-center mb-5">
                   <motion.div
                     className="inline-flex w-16 h-16 rounded-full items-center justify-center mb-3"
                     style={{
@@ -309,6 +327,12 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                   </AnimatePresence>
                 </div>
 
+                {existingSession?.user?.id && !loading && !success && (
+                  <button type="button" onClick={onSuccess} className="mb-4 w-full rounded-full px-3 py-3 text-sm font-bold"
+                    style={{ background: MINT, color: MINT_TEXT }}>
+                    <SumText en="Continue as" zh="继续使用当前账号"/> {existingSession.user.username || existingSession.user.name}
+                  </button>
+                )}
                 {/* In-app webview warning — Google blocks OAuth here.
                     Appears only when the user tapped the link from Messages /
                     WeChat / Slack / Instagram / similar embedded browsers. */}
@@ -316,7 +340,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                   <div className="mb-4 px-4 py-3 rounded-2xl text-xs font-semibold leading-relaxed"
                     style={{ background: ROSE_BG, color: ROSE_TEXT, border: `1px solid ${ROSE_TEXT}33` }}>
                     <p className="mb-2">
-                      Google blocks sign-in from in-app browsers. Open this page in <b>Safari</b> <SumText en="or" zh="或"/> <b>Chrome</b> directly, or use email + password below.
+                      <SumText en="Open this page in Safari or Chrome for Google sign-in, or use email below." zh="请用 Safari 或 Chrome 打开此页进行 Google 登录，也可以在下方用邮箱登录。"/>
                     </p>
                     <button
                       type="button"
@@ -327,7 +351,35 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                   </div>
                 )}
 
-                {/* Google Sign In */}
+                {native && mode === "login" && (
+                  <details data-testid="native-password-help" className="mb-4 rounded-2xl bg-white px-4 text-sm leading-relaxed" style={{ color: NAVY }}>
+                    <summary className="cursor-pointer py-3 font-semibold">
+                      <SumText en="Usually sign in with Google?" zh="平时用 Google 登录？"/>
+                    </summary>
+                    <p className="pb-3" style={{ color: NAVY_DIM }}>
+                      <SumText en="In Safari, open summoner.world/app/settings and sign in with Google. Set a Summon password, then use it here with the same email."
+                        zh="用 Safari 打开 summoner.world/app/settings，使用 Google 登录并设置 Summon 密码。回到这里，用同一邮箱和新密码登录。"/>
+                    </p>
+                  </details>
+                )}
+
+                {!native && googleUnavailable && (
+                  <div data-testid="google-unavailable" className="mb-4 text-center text-sm leading-relaxed" style={{color:NAVY}}>
+                    {preview ? <>
+                      <a className="block rounded-full border py-3 font-semibold" style={{background:"white",borderColor:NAVY_FAINT}}
+                        href={CANONICAL_SITE_ORIGIN + "/auth/signin"} referrerPolicy="no-referrer">
+                        <SumText en="Use Google on summoner.world" zh="前往 summoner.world 使用 Google 登录"/>
+                      </a>
+                      <p className="mt-2 text-xs"><SumText en="Google opens the live site. To stay in this preview, use email below." zh="Google 登录会打开正式站。留在预览版请用下方邮箱登录。"/></p>
+                    </> : <SumText en="Google sign-in is unavailable here. Use email below." zh="本站暂时无法使用 Google 登录，请使用下方邮箱。"/>}
+                  </div>
+                )}
+                {!native && !googleUnavailable && google === "offline" && (
+                  <button type="button" className="mb-4 w-full py-3 text-sm font-semibold" onClick={() => setRetryProviders(n => n+1)}>
+                    <SumText en="Couldn't load sign-in options. Retry" zh="加载登录方式失败，点此重试"/>
+                  </button>
+                )}
+                {!native && !googleUnavailable && google === "available" && <>
                 <motion.button
                   type="button"
                   onClick={handleGoogleLogin}
@@ -369,7 +421,25 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                   <div className="flex-1 h-px" style={{ background: NAVY_FAINT }} />
                 </div>
 
+                </>}
                 {/* Error */}
+                {signInError && !error && !success && !loading && (
+                  <p role="alert" className="mb-4 rounded-2xl px-4 py-3 text-sm" style={{color:ROSE_TEXT,background:ROSE_BG}}>
+                    {signInError === "OAuthSignin"
+                      ? <SumText en="Google sign-in could not start. You are still signed out." zh="无法启动 Google 登录，当前尚未登录。"/>
+                      : signInError === "OAuthAccountNotLinked"
+                      ? <SumText en="This email already has an account. Sign in with your password, then open Profile → Settings → Connect Google." zh="此邮箱已有账号。先用原密码登录，再到「个人资料 → 设置 → 绑定 Google」。"/>
+                      : signInError === "GoogleEmailUnverified"
+                      ? <SumText en="Verify your email with Google before trying again." zh="请先在 Google 验证邮箱，再重试。"/>
+                      : signInError === "GoogleAccountMismatch"
+                      ? <SumText en="This Google account does not match your signed-in account. Return to Settings and choose the same email." zh="所选 Google 账号和当前账号不一致。请回到设置，选择相同的邮箱。"/>
+                      : signInError === "SessionRequired"
+                      ? <SumText en="Your session was not saved. Allow cookies for this site and retry in the same browser." zh="登录状态未保存。请允许此网站使用 Cookie，并在同一浏览器中重试。"/>
+                      : signInError === "OAuthCallback" || signInError === "Callback"
+                      ? <SumText en="Google sign-in could not finish. Retry here and keep this tab open." zh="Google 登录未完成。请保留当前页面，在这里重新登录。"/>
+                      : <SumText en="Sign-in did not finish. Try again or use email." zh="登录未完成，请重试或使用邮箱。"/>}
+                  </p>
+                )}
                 <AnimatePresence>
                   {error && (
                     <motion.div
@@ -395,6 +465,9 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                     <label htmlFor={fieldId+"-email"} className="block text-xs font-semibold mb-1.5" style={{ color: NAVY_DIM }}> <SumText en="Email" zh="邮箱"/> </label>
                     <input
                       type="email"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       id={fieldId+"-email"}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
@@ -436,12 +509,13 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                     <label htmlFor={fieldId+"-password"} className="block text-xs font-semibold mb-1.5" style={{ color: NAVY_DIM }}> <SumText en="Password" zh="密码"/> </label>
                     <input
                       type="password"
+                      autoComplete={mode === "register" ? "new-password" : "current-password"}
                       id={fieldId+"-password"}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={t("At least 6 characters")}
+                      placeholder={mode === "register" ? t("At least 6 characters") : t("Password")}
                       required
-                      minLength={6}
+                      minLength={mode === "register" ? 6 : undefined}
                       className={inputClass}
                       style={inputStyle}
                     />

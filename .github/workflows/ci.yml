@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.59 has no Chromium binary for Ubuntu 26.04.
     services:
       postgres:
         image: postgres:16-alpine
@@ -54,6 +54,7 @@ jobs:
       - run: npx tsx scripts/test-proof-interface-copy.ts
 
       - run: npx prisma migrate deploy
+      - run: node scripts/test-support-inbox.cjs
 
       - run: npm run lint
 
@@ -62,6 +63,7 @@ jobs:
       - run: node scripts/test-ios-clean-art.cjs
 
       - run: node scripts/test-ios-pr-preview.cjs
+      - run: node --test scripts/test-ios-upload.cjs
 
       - run: node scripts/test-ios-visual-gallery.cjs
 
@@ -85,6 +87,8 @@ jobs:
           SERVER_PID=$!
           trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
           node -e 'let n=0; (async function check(){try{const r=await fetch("http://localhost:3000/api/auth/session");if(r.ok)return}catch{}if(++n>=60)process.exit(1);setTimeout(check,1000)})()'
+          npx playwright test tests/e2e-gambles/mobile-install.spec.ts --workers=1 --output=output/mobile-install --reporter=list
+          npx playwright test tests/e2e-gambles/ios-app-store-shell.spec.ts tests/e2e-gambles/ios-app-store-compliance.spec.ts tests/e2e-gambles/ios-quiz-release.spec.ts tests/e2e-gambles/app-account-safety.spec.ts --workers=1 --output=output/app-account-safety --reporter=list
           npx playwright test tests/e2e-gambles/journey-context-regressions.spec.ts tests/e2e-gambles/proof-interface-regressions.spec.ts --workers=1 --output=output/journey-proof-tests --reporter=list
           npx playwright test tests/e2e-gambles/duel-verdict-continuity.spec.ts --workers=1 --output=output/duel-verdict-tests --reporter=list
           node scripts/qa-duel-video-upload.cjs
@@ -119,6 +123,7 @@ jobs:
             output/media-lifecycle-tests
             output/interaction-tests
             output/duel-verdict-tests
+            output/mobile-install
             output/journey-proof-tests
             output/journey-proof
             output/security

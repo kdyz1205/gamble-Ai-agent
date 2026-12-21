@@ -1,10 +1,21 @@
 name: iOS Native Verification and Export
 
 on:
+  # Create a protected lightweight tag at the current mobile branch tip.
+  # The suffix must be the full commit SHA. Ordinary branch pushes do not sign.
+  # For read-only recovery, use summon-ios-<target>-status-<build>-<sha>.
+  push:
+    tags:
+      - 'summon-ios-preview-*'
+      - 'summon-ios-production-*'
   pull_request:
     paths:
       - "ios/**"
       - "ios-shell/**"
+      - "scripts/ios-*.cjs"
+      - "scripts/ios-*.sh"
+      - "scripts/test-ios-*.cjs"
+      - "scripts/ios-*.swift"
       - "src/components/ios/**"
       - "src/components/EvidenceUploader.tsx"
       - "src/components/summons/PactComposer.tsx"
@@ -39,6 +50,14 @@ on:
         description: 'Full HTTPS Vercel preview URL ending in /app, only for preview beta'
         required: false
         type: string
+      build_number:
+        description: 'Optional unique CFBundleVersion. Required when checking an existing build.'
+        required: false
+        type: string
+      status_only:
+        description: 'Check processing without signing or uploading again'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,31 +67,134 @@ permissions:
 jobs:
   unsigned-ios-archive:
     name: Build actual unsigned iOS app archive
-    runs-on: macos-15
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      target: ${{ steps.release.outputs.target }}
+      url: ${{ steps.release.outputs.url }}
+      operation: ${{ steps.release.outputs.operation }}
+      build_number: ${{ steps.release.outputs.build_number }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: "npm"
+      - name: Authorize iOS release source before requesting a signing environment
+        id: release
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREATED: ${{ github.event.created }}
+          DELETED: ${{ github.event.deleted }}
+          AFTER_SHA: ${{ github.event.after }}
+          TARGET: ${{ inputs.app_target }}
+          PREVIEW_URL: ${{ inputs.preview_url }}
+          STATUS_ONLY: ${{ inputs.status_only }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {appendFileSync} from 'node:fs';
+          import {buildNumber} from './scripts/ios-upload.cjs';
+          const e = process.env;
+          const branch = 'codex/summoner-mobile-app-20261220';
+          const preview = 'https://stubborn-git-codex-summoner-mobile-ap-960f07-kdyz1205s-projects.vercel.app/app';
+          assert.equal(e.GITHUB_REPOSITORY, 'kdyz1205/gamble-Ai-agent');
+          assert.equal(e.GITHUB_REPOSITORY_ID, '1196938128');
+          assert.equal(e.GITHUB_ACTOR_ID, '222716559');
+          assert.equal(e.GITHUB_ACTOR, 'kdyz1205');
+          assert.equal(e.GITHUB_TRIGGERING_ACTOR, e.GITHUB_ACTOR);
+          assert.equal(e.GITHUB_REF_PROTECTED, 'true', 'Protect the release ref before signing');
+          assert.match(e.GITHUB_SHA, /^[0-9a-f]{40}$/);
+          let target = e.TARGET;
+          let statusOnly = false;
+          let number = '';
+          if (e.GITHUB_EVENT_NAME === 'push') {
+            assert.equal(e.CREATED, 'true');
+            assert.equal(e.DELETED, 'false');
+            assert.equal(e.AFTER_SHA, e.GITHUB_SHA);
+            const match = /^refs\/tags\/summon-ios-(preview|production)-(?:status-([0-9.]+)-)?([a-f0-9]{40})$/.exec(e.GITHUB_REF);
+            assert.equal(match?.[3], e.GITHUB_SHA, 'Tag must name the exact release commit');
+            target = match[1];
+            statusOnly = Boolean(match[2]);
+            if (statusOnly) number = buildNumber(match[2]);
+          } else {
+            assert.equal(e.GITHUB_EVENT_NAME, 'workflow_dispatch');
+            assert.equal(e.GITHUB_REF, 'refs/heads/' + branch);
+            assert.ok(['preview','production'].includes(target));
+            if (e.PREVIEW_URL) assert.ok(target === 'preview' && e.PREVIEW_URL === preview);
+            assert.ok(['true','false'].includes(e.STATUS_ONLY));
+            statusOnly = e.STATUS_ONLY === 'true';
+            if (statusOnly) assert.ok(e.BUILD_NUMBER, 'Status requires the original build number');
+            if (e.BUILD_NUMBER) number = buildNumber(e.BUILD_NUMBER);
+          }
+          const read = async path => {
+            const result = await fetch('https://api.github.com/repos/' + e.GITHUB_REPOSITORY + path, {
+              headers: {Authorization: 'Bearer ' + e.GH_TOKEN}, redirect: 'error', signal: AbortSignal.timeout(15000)
+            });
+            assert.equal(result.status, 200, 'Cannot verify ' + path);
+            return result.json();
+          };
+          const tip = await read('/git/ref/heads/' + branch);
+          assert.equal(tip.object.sha, e.GITHUB_SHA, 'Release must match the current mobile branch');
+          if (e.GITHUB_EVENT_NAME === 'push') {
+            const tag = await read('/git/ref/' + e.GITHUB_REF.slice(5));
+            assert.equal(tag.object.type, 'commit', 'Use a lightweight release tag');
+            assert.equal(tag.object.sha, e.GITHUB_SHA);
+            if (statusOnly) {
+              const original = await read('/git/ref/tags/summon-ios-' + target + '-' + e.GITHUB_SHA);
+              assert.equal(original.object.type, 'commit');
+              assert.equal(original.object.sha, e.GITHUB_SHA);
+            }
+          }
+          const path = '/environments/Summon-iOS-Release';
+          const env = await read(path);
+          assert.equal(env.deployment_branch_policy?.custom_branch_policies, true, 'Restrict the signing environment');
+          const policies = await read(path + '/deployment-branch-policies');
+          assert.equal(policies.total_count, policies.branch_policies.length);
+          assert.ok(policies.total_count > 0 && policies.branch_policies.every(rule =>
+            rule.type === 'branch' ? rule.name === branch :
+            rule.type === 'tag' && ['summon-ios-preview-*','summon-ios-production-*'].includes(rule.name)
+          ), 'Unexpected signing environment access');
+          const required = e.GITHUB_EVENT_NAME === 'push' ? 'summon-ios-' + target + '-*' : branch;
+          assert.ok(policies.branch_policies.some(rule => rule.name === required), 'Missing environment rule for release ref');
+          const url = target === 'production' ? 'https://summoner.world/app' : preview;
+          appendFileSync(e.GITHUB_OUTPUT, 'target=' + target + '\nurl=' + url + '\n');
+          appendFileSync(e.GITHUB_OUTPUT, 'operation=' + (statusOnly ? '--status' : '--sign-prepared') + '\nbuild_number=' + number + '\n');
+          JS
       - name: Install dependencies
         run: npm ci
       - name: Verify native bundle before signing
         run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version | grep -E '^26\.'
           node scripts/test-ios-xcodeproj-integrity.cjs
           test -f ios-shell/index.html
           test -f ios-shell/pico-offline.webp
           test -f ios/App/App.xcodeproj/project.pbxproj
           test -f ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
           npm run ios:sync
+          node scripts/test-ios-target.cjs
+          bash -n scripts/ios-upload.sh
+          node --test scripts/test-ios-upload.cjs
+          node --test scripts/test-ios-release-entry.cjs
+          node scripts/test-ios-bundle.cjs
           npm run ios:doctor
           test -f ios/App/App/public/index.html
           cmp ios-shell/index.html ios/App/App/public/index.html
           cmp ios-shell/pico-offline.webp ios/App/App/public/pico-offline.webp
       - name: Compile unsigned iOS Release archive
         run: npm run ios:archive:unsigned
-      - name: Verify archived app bundle exists
+      - name: Verify production launch and offline retry in the unsigned archive
         shell: bash
         run: |
           set -euo pipefail
@@ -82,7 +204,9 @@ jobs:
           test -n "$app"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist"
-          test -f "$app/public/index.html" || test -f "$app/public/index.html.gz"
+          /usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$app/Info.plist" | grep -E '^iphoneos26\.'
+          /usr/libexec/PlistBuddy -c 'Print :DTXcode' "$app/Info.plist" | grep -E '^26[0-9]{2}$'
+          node scripts/ios-check-bundle.cjs "$app"
           echo "UNSIGNED_IOS_ARCHIVE_VERIFIED: $app"
       - uses: actions/upload-artifact@v4
         with:
@@ -93,110 +217,112 @@ jobs:
 
   signed-app-store-export:
     name: Signed iOS export for TestFlight review
-    runs-on: macos-15
-    timeout-minutes: 45
-    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15-intel
+    timeout-minutes: 65
+    if: >-
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push') &&
+      github.repository_id == '1196938128' && github.actor_id == '222716559' &&
+      github.triggering_actor == 'kdyz1205' && github.ref_protected &&
+      needs.unsigned-ios-archive.outputs.target != ''
+    needs: unsigned-ios-archive
+    environment: Summon-iOS-Release
+    permissions:
+      contents: read
+    concurrency:
+      group: ios-app-store-connect
+      cancel-in-progress: false
     env:
-      SUM_IOS_TARGET: ${{ inputs.app_target }}
-      SUM_IOS_APP_URL: ${{ inputs.app_target == 'preview' && inputs.preview_url || 'https://summoner.world/app' }}
-      APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
-      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      SUM_IOS_TARGET: ${{ needs.unsigned-ios-archive.outputs.target }}
+      SUM_IOS_APP_URL: ${{ needs.unsigned-ios-archive.outputs.url }}
+      SUM_IOS_OPERATION: ${{ needs.unsigned-ios-archive.outputs.operation }}
+      SUM_IOS_BUILD_NUMBER: ${{ needs.unsigned-ios-archive.outputs.build_number }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-          cache: "npm"
-      - name: Require Apple signing authorization
+      - name: Prepare app before making Apple credentials available
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$APP_STORE_CONNECT_API_KEY_BASE64" || { echo 'Missing App Store Connect signing credential'; exit 1; }
-          test -n "$APP_STORE_CONNECT_KEY_ID" || { echo 'Missing App Store Connect key ID'; exit 1; }
-          test -n "$APP_STORE_CONNECT_ISSUER_ID" || { echo 'Missing App Store Connect issuer ID'; exit 1; }
-          test -n "$APPLE_TEAM_ID" || { echo 'Missing Apple Developer team ID'; exit 1; }
-      - name: Gate signed export on a working authorized App route
-        shell: bash
-        run: |
-          set -euo pipefail
-          node scripts/ios-verify-target.cjs
-          curl --fail --silent --show-error --location --max-time 20 -o /dev/null "${SUM_IOS_APP_URL%/}/today"
-          echo 'IOS_APP_TARGET_HTTP_VERIFIED'
-      - name: Select App Store supported Xcode 26
-        shell: bash
-        run: |
-          set -euo pipefail
-          matching=(/Applications/Xcode_26*.app)
-          test -d "${matching[0]}" || { echo 'Xcode 26 is required for App Store uploads'; exit 1; }
-          sudo xcode-select --switch "${matching[0]}/Contents/Developer"
-          xcodebuild -version | grep 'Xcode 26'
-      - name: Install and sync native App
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm ci
-          node scripts/test-ios-xcodeproj-integrity.cjs
-          if [[ "$SUM_IOS_TARGET" == 'preview' ]]; then
-            PREVIEW_HOST=$(node -p 'new URL(process.env.SUM_IOS_APP_URL).hostname')
-            /usr/libexec/PlistBuddy -c "Add :WKAppBoundDomains:1 string $PREVIEW_HOST" ios/App/App/Info.plist
+          # Re-running just this job can reuse first-attempt archive outputs.
+          if [[ "$SUM_IOS_OPERATION" == --status ]]; then
+            if [[ -z "$SUM_IOS_BUILD_NUMBER" ]]; then
+              echo "::error::Status requires the original build number"
+              exit 1
+            fi
+            exit 0
           fi
-          npm run ios:sync
-          node -e 'const x=require("./ios/App/App/capacitor.config.json");if(x.server?.url!==process.env.SUM_IOS_APP_URL)process.exit(1)'
-          npm run ios:doctor
-          npm run ios:doctor
-      - name: Install App Store Connect API key
+          if [[ "$SUM_IOS_OPERATION" != --sign-prepared ]]; then
+            echo "::error::Invalid iOS release operation"
+            exit 1
+          fi
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            echo "::error::Upload reruns are blocked. Check the original build using summon-ios-$SUM_IOS_TARGET-status-<build>-$GITHUB_SHA."
+            exit 1
+          fi
+          xcrun --sdk iphoneos --show-sdk-version | grep -E '^26\.'
+          bash scripts/ios-upload.sh --prepare
+      - name: Reject moved release sources after build and review
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p ios/build/private_keys
-          printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | base64 -D > "ios/build/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
-          chmod 600 "ios/build/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
-      - name: Build signed archive
+          for ref in refs/heads/codex/summoner-mobile-app-20261220 "$GITHUB_REF"; do
+            test "$(git ls-remote --exit-code https://github.com/kdyz1205/gamble-Ai-agent.git "$ref" | cut -f1)" = "$GITHUB_SHA"
+          done
+      - name: Validate signed IPA and confirm Apple build processing
         shell: bash
-        run: |
-          npm run ios:archive -- \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "ios/build/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8" \
-            -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
-            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
-      - name: Export signed App Store/TestFlight IPA
-        shell: bash
-        run: |
-          npm run ios:export -- \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "ios/build/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8" \
-            -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
-            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
-          find ios/build/AppStore -name '*.ipa' | grep -q .
-      - name: Upload signed build to App Store Connect for TestFlight processing
-        shell: bash
+        env:
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SUMMON_DISTRIBUTION_P12: ${{ secrets.SUMMON_DISTRIBUTION_P12 }}
+          SUMMON_DISTRIBUTION_PASSWORD: ${{ secrets.SUMMON_DISTRIBUTION_PASSWORD }}
+          SUMMON_APPSTORE_PROFILE: ${{ secrets.SUMMON_APPSTORE_PROFILE }}
         run: |
           set -euo pipefail
-          IPA=$(find ios/build/AppStore -maxdepth 2 -type f -name '*.ipa' -print -quit)
-          test -n "$IPA"
-          mkdir -p "$HOME/.appstoreconnect/private_keys"
-          install -m 600 "ios/build/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8" "$HOME/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
-          xcrun altool --upload-app --type ios --file "$IPA" \
-            --apiKey "$APP_STORE_CONNECT_KEY_ID" \
-            --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
-          echo 'APP_STORE_CONNECT_BINARY_UPLOADED_FOR_PROCESSING'
-      - uses: actions/upload-artifact@v4
+          : "${APP_STORE_CONNECT_API_KEY_BASE64:?Missing App Store Connect key}"
+          : "${APP_STORE_CONNECT_KEY_ID:?Missing App Store Connect key ID}"
+          : "${APP_STORE_CONNECT_ISSUER_ID:?Missing App Store Connect issuer}"
+          : "${APPLE_TEAM_ID:?Missing Apple team}"
+          if [[ "$SUM_IOS_OPERATION" == --sign-prepared ]]; then
+            : "${SUMMON_DISTRIBUTION_P12:?Missing distribution certificate}"
+            : "${SUMMON_DISTRIBUTION_PASSWORD:?Missing certificate password}"
+            : "${SUMMON_APPSTORE_PROFILE:?Missing App Store profile}"
+          fi
+          if [[ -z "$SUM_IOS_BUILD_NUMBER" ]]; then
+            echo "::error::Missing validated build number"
+            exit 1
+          fi
+          if [[ "$SUM_IOS_OPERATION" != --status && ( "$SUM_IOS_OPERATION" != --sign-prepared || "$GITHUB_RUN_ATTEMPT" != 1 ) ]]; then
+            echo "::error::Refusing invalid or repeated iOS upload"
+            exit 1
+          fi
+          bash scripts/ios-upload.sh "$SUM_IOS_OPERATION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
         with:
-          name: SummonWorld-Signed-AppStore-Export
-          path: ios/build/AppStore/*.ipa
+          name: SummonWorld-Apple-Processing
+          path: ios/build/processing-*.json
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: warn
 
   simulator-smoke:
-    name: Boot real iPhone Simulator and capture SUM App
+    name: Boot iPhone Simulator and verify Quest action (${{ matrix.target }})
     if: github.event_name == 'pull_request'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [production, preview]
     env:
-      SUM_IOS_TARGET: preview
+      SUM_IOS_TARGET: ${{ matrix.target }}
+      SUM_IOS_APP_URL: ${{ matrix.target == 'production' && 'https://summoner.world/app' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -204,6 +330,7 @@ jobs:
           node-version: "22"
           cache: "npm"
       - name: Resolve the actual PR head Vercel preview (no stale fallback)
+        if: matrix.target == 'preview'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -240,10 +367,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          preview_host=$(node -p 'new URL(process.env.SUM_IOS_APP_URL).hostname')
-          /usr/libexec/PlistBuddy -c "Add :WKAppBoundDomains:1 string $preview_host" ios/App/App/Info.plist
+          if [[ "$SUM_IOS_TARGET" == 'preview' ]]; then
+            preview_host=$(node -p 'new URL(process.env.SUM_IOS_APP_URL).hostname')
+            /usr/libexec/PlistBuddy -c "Set :WKAppBoundDomains:0 $preview_host" ios/App/App/Info.plist
+          fi
           npm run ios:sync
-          node -e 'const c=require("./ios/App/App/capacitor.config.json");if(c.server?.url!==process.env.SUM_IOS_APP_URL)process.exit(1)'
+          node scripts/ios-check-bundle.cjs --prepare
           mkdir -p ios/build/simulator-evidence
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
@@ -253,14 +382,37 @@ jobs:
               tail -n 120 ios/build/simulator-evidence/xcodebuild.log
               exit 1
             }
-      - name: Boot, install, launch and screenshot iPhone Simulator
+      - name: Package the Simulator app and verify its extracted web target
         shell: bash
         run: |
           set -euo pipefail
-          sim="$IOS_SIMULATOR_UDID"
           app="ios/build/simulator-derived/Build/Products/Debug-iphonesimulator/App.app"
+          zip="ios/build/SummonWorld-Simulator-$SUM_IOS_TARGET.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+          shasum -a 256 "$zip" | tee ios/build/simulator-evidence/sha256.txt
+          ditto -x -k "$zip" "$RUNNER_TEMP/simulator-install"
+          node scripts/ios-check-bundle.cjs "$RUNNER_TEMP/simulator-install/App.app" | tee ios/build/simulator-evidence/bundle.txt
+      - name: Boot and install the extracted build, then verify the visible Quest action
+        shell: bash
+        timeout-minutes: 12
+        env:
+          SUM_IOS_COMMIT: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          sim="$IOS_SIMULATOR_UDID"
+          app="$RUNNER_TEMP/simulator-install/App.app"
           test -d "$app"
-          xcrun simctl boot "$sim"
+          # Capture the inventory used for selection. A second global device list
+          # has stalled after boot even when the selected device is ready.
+          cp "$RUNNER_TEMP/ios-devices.json" ios/build/simulator-evidence/ios-devices.json
+          check_preview() {
+            if [[ "$SUM_IOS_TARGET" == preview ]]; then
+              SUM_IOS_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist") \
+                node scripts/ios-upload.cjs target
+              echo "VERIFIED_PREVIEW $SUM_IOS_COMMIT"
+            fi
+          }
+          check_preview
           # Do not let a stalled macOS CoreSimulator hide a failure for 45 minutes.
           python3 - "$sim" <<'PY'
           import subprocess,sys
@@ -271,21 +423,53 @@ jobs:
               print("IOS_SIMULATOR_BOOT_TIMEOUT_AFTER_240_SECONDS",file=sys.stderr)
               sys.exit(124)
           PY
-          xcrun simctl list devices available > ios/build/simulator-evidence/simulators.txt
-          xcrun simctl install "$sim" "$app"
+          simctl_checked() {
+            echo "Simulator stage $1" >&2
+            python3 - "$@" <<'PY'
+          import subprocess,sys
+          # Bound the first device requests separately from screenshot capture.
+          limit = 180 if sys.argv[1] in ("install", "launch") else 90
+          try:
+              subprocess.run(["xcrun","simctl",*sys.argv[1:]],check=True,timeout=limit)
+          except subprocess.TimeoutExpired:
+              print("IOS_SIMULATOR_TIMEOUT",sys.argv[1],limit,file=sys.stderr)
+              sys.exit(124)
+          PY
+          }
+          simctl_checked install "$sim" "$app"
           bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
           test "$bundle" = "com.summonworld.app"
-          xcrun simctl launch "$sim" "$bundle" | tee ios/build/simulator-evidence/launch.log
-          sleep 15
-          xcrun simctl io "$sim" screenshot ios/build/simulator-evidence/iphone-app.png
-          sips -g pixelWidth -g pixelHeight ios/build/simulator-evidence/iphone-app.png
-          test -s ios/build/simulator-evidence/iphone-app.png
-          echo "IOS_SIMULATOR_NATIVE_LAUNCH_AND_SCREENSHOT_VERIFIED"
+          simctl_checked launch "$sim" "$bundle" | tee ios/build/simulator-evidence/launch.log
+          shot="ios/build/simulator-evidence/iphone-app.png"
+          labels="ios/build/simulator-evidence/visible-text.txt"
+          xcrun swiftc scripts/ios-verify-screen.swift -o "$RUNNER_TEMP/verify-screen"
+          for attempt in 1 2 3 4 5; do
+            sleep 5
+            simctl_checked io "$sim" screenshot "$shot"
+            if "$RUNNER_TEMP/verify-screen" "$shot" > "$labels"; then
+              check_preview
+              cat "$labels"
+              sips -g pixelWidth -g pixelHeight "$shot"
+              echo "IOS_SIMULATOR_QUEST_ACTION_VISIBLE $SUM_IOS_TARGET"
+              exit 0
+            fi
+          done
+          cat "$labels"
+          echo "Quest action not visible in iPhone Simulator" >&2
+          exit 1
+      - name: Downloadable Simulator app with executable permissions preserved
+        uses: actions/upload-artifact@v4
+        with:
+          name: SummonWorld-Simulator-${{ matrix.target }}
+          path: ios/build/SummonWorld-Simulator-${{ matrix.target }}.zip
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
       - name: Keep the actual simulator evidence even on failure
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: SummonWorld-iPhone-Simulator-Smoke
+          name: SummonWorld-iPhone-Simulator-Smoke-${{ matrix.target }}
           path: ios/build/simulator-evidence/
           retention-days: 7
           if-no-files-found: warn

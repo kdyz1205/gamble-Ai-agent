@@ -155,6 +155,26 @@ test("agreed proof controls, real camera binding, failed transfer safety and dea
     for (const context of [a, b]) expect((await context.request.post(`${BASE}/api/challenges/${ready.id}/evidence`, { data: { type: "text", description: "I independently completed this local regression check-in." } })).ok()).toBe(true);
     await page.goto(`${BASE}/challenge/${ready.id}`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("button", { name: "Background Familiar review", exact: true })).toBeVisible();
+    // Both surfaces use the actual accepted players, submitted proof and authenticated session.
+    await page.addInitScript(() => Object.defineProperty(window, "Capacitor", { value: { isNativePlatform: () => true } }));
+    const prompts: string[] = [];
+    page.on("dialog", async dialog => { prompts.push(dialog.message()); await dialog.dismiss(); });
+    for (const suffix of ["", "/versus"]) {
+      await page.goto(`${BASE}/challenge/${ready.id}${suffix}`, { waitUntil: "domcontentloaded" });
+      for (const name of [/^Ask Familiar/, /^Background Familiar review$/i]) {
+        const button = page.getByRole("button", { name });
+        const count = prompts.length;
+        await button.click();
+        await expect.poll(() => prompts.length).toBe(count + 1);
+        expect(prompts[count]).toContain("OpenAI");
+        await expect(button).toBeEnabled();
+        expect(judgeRequests).toBe(0);
+      }
+    }
+    const afterDecline = await (await a.request.get(`${BASE}/api/challenges/${ready.id}`)).json();
+    expect(afterDecline.challenge.status).toBe("judging");
+    expect(afterDecline.challenge.judgments).toEqual([]);
+    expect(afterDecline.challenge.evidence).toHaveLength(2);
     expect(judgeRequests).toBe(0);
     await testInfo.attach("proof-contract-receipt", { body: JSON.stringify({ photoQuest: photo.id, videoQuest: video.id, deadlineQuest: deadlineQuest.id, readyQuest: ready.id,
       failedObjectPutStatus: 403, evidencePostsAfterFailedPut: 0, photoUrlPayloadType: photoPayload?.type, camera: "Chromium synthetic device; real getUserMedia/MediaRecorder, no real-world scoring claim", cameraTracksEnded: true,

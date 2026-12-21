@@ -12,7 +12,7 @@ export function activeAppDestination(value:string):string {
   if(path==='/summons')return '/app/create';
   if(path==='/markets'||path==='/app/community')return '/app/discover';
   if(path==='/rituals')return '/app/picos';
-  if(['/me','/profile','/app/evidence','/app/stats','/app/achievements','/app/settings'].includes(path))return '/app/profile';
+  if(['/reviews','/me','/profile','/app/evidence','/app/stats','/app/achievements','/app/settings'].includes(path))return '/app/profile';
   return path;
 }
 export function hasInformationalNavigation(value:string):boolean {

@@ -5,7 +5,10 @@ import Image from "next/image";
 import Link from "next/link";
 import { signOut, useSession } from "next-auth/react";
 import AuthModal from "@/components/AuthModal";
+import GoogleAccountSetting from "@/components/auth/GoogleAccountSetting";
 import { IosAction, IosArt, IosFrame, IosIcon, IosQuestCard, visuals } from "./IOSAppUI";
+import { InstallApp } from "../InstallApp";
+import AccountDeletion from "./AccountDeletion";
 import {useOwnQuests,useCreditBalance,useEvidenceGallery} from "./IOSAppData";
 import IOSDailyRituals, {useDeviceRituals} from "./IOSDailyRituals";
 import {SumText,useSumLanguage,translated,selectSumLanguage} from "@/components/locale/SumLanguage";
@@ -37,7 +40,7 @@ function EmptyOrError({loading,error,message,messageZh}: {
   return <p className="ios-message"><SumText en={message} zh={messageZh??message}/></p>;
 }
 
-export function TodayScreen() {
+export function TodayScreen({quizEnabled=false}:{quizEnabled?:boolean}) {
   const {data:session}=useSession();
   const {quests,loading,error,signedIn}=useOwnQuests();
   const active=quests.filter(q=>["open","live","judging","pending_settlement","disputed"].includes(q.status));
@@ -63,13 +66,13 @@ export function TodayScreen() {
         <span className="ios-habit__image"><IosArt src={visuals.grow}/></span><strong>Grow</strong><small>Small steps, big change</small><IosIcon name="arrow" size={18}/>
       </Link>
     </div>
-    <section className="ios-quiz-home-entry">
+    {quizEnabled && <section className="ios-quiz-home-entry">
       <div><p className="ios-overline">FRIEND VS FRIEND · ZERO-STAKE</p>
         <h2>Speak a Quiz into existence</h2>
         <p>Challenge a friend, answer the same questions and verify the score.</p>
       </div>
       <IosAction href="/app/quiz">Start a voice Quiz</IosAction>
-    </section>
+    </section>}
     <IOSDailyRituals/>
     <section className="ios-section">
       <div className="ios-section__heading"><div><small>YOUR ACTUAL PROGRESS</small><h2>Today&apos;s Quests</h2></div><Link href="/app/stats">View stats <IosIcon name="arrow" size={15}/></Link></div>
@@ -87,8 +90,8 @@ export function TodayScreen() {
 export function ProfileScreen() {
   const language=useSumLanguage();
   const {data:session,status}=useSession();
-  const {quests,loading,error,signedIn}=useOwnQuests();
-  const {credits,loading:creditsLoading,error:creditError}=useCreditBalance();
+  const {quests,total,loading,error,signedIn}=useOwnQuests();
+  const {credits,isReviewer,loading:creditsLoading,error:creditError}=useCreditBalance();
   const count=quests.filter(q=>q.status==="settled").length;
   const menu=[
     ["Your Quests","我的 Quest","today","/app/today"],
@@ -109,8 +112,8 @@ export function ProfileScreen() {
         <SumText en="Your personal Quest record" zh="你的个人 Quest 记录"/>:
         <SumText en="Sign in for your own Quest history" zh="登录后查看你的 Quest 历史"/>}</p>
       {signedIn && <div className="ios-metrics ios-metrics--profile">
-        <div><strong>{loading?"–":count}</strong><span><SumText en="Settled" zh="已结算"/></span></div>
-        <div><strong>{loading?"–":quests.length}</strong><span><SumText en="Quests" zh="Quest"/></span></div>
+        <div><strong>{loading||error?"–":count}</strong><span>{total>quests.length ? <SumText en="Settled in last 50" zh="近 50 条已结算"/> : <SumText en="Settled" zh="已结算"/>}</span></div>
+        <div><strong>{loading||error?"–":total}</strong><span><SumText en="Quests" zh="Quest"/></span></div>
         <div><strong>{creditsLoading?"–":credits??"–"}</strong><span><SumText en="Credits" zh="积分"/></span></div>
       </div>}
     </section>
@@ -118,7 +121,12 @@ export function ProfileScreen() {
       {error && <p role="alert" className="ios-message ios-message--error">{error}</p>}
       {creditError && <p role="alert" className="ios-message ios-message--error">{creditError}</p>}
     </>}
+    <InstallApp/>
     <section className="ios-menu" aria-label={translated(language,"Your account","你的账号")}>
+      {signedIn && isReviewer && <Link href="/reviews" prefetch={false} className="ios-menu__row">
+        <span className="ios-menu__icon"><IosIcon name="shield"/></span>
+        <strong><SumText en="Review queue" zh="人工复核"/></strong><IosIcon name="arrow" size={17}/>
+      </Link>}
       {menu.map(([label,zh,icon,href])=><Link key={href} href={href} className="ios-menu__row">
         <span className="ios-menu__icon"><IosIcon name={icon==="today"?"calendar":icon}/></span>
         <strong>{translated(language,label,zh)}</strong><IosIcon name="arrow" size={17}/>
@@ -289,7 +297,7 @@ export function StatsScreen() {
 
 export function SettingsScreen() {
   const language=useSumLanguage();
-  const {status}=useSession();
+  const {status,data:session}=useSession();
   const [appearance,setAppearance]=useState<"light"|"night">("light");
   const [reduced,setReduced]=useState(false);
   const [ready,setReady]=useState(false);
@@ -316,6 +324,9 @@ export function SettingsScreen() {
   ] as const;
   return <IosFrame title="Settings" eyebrow="MAKE IT YOUR OWN" back="/app/profile"
     tone={ready&&appearance==="night"?"ios-app--night":""}>
+    {status==="unauthenticated"&&<Link className="ios-primary" href="/auth/signin?callbackUrl=%2Fapp%2Fsettings">
+      <SumText en="Sign in to manage your account" zh="登录并管理账号"/>
+    </Link>}
     <section className="ios-settings-group"><h2><SumText en="Appearance" zh="外观设置"/></h2>
       <div className="ios-setting"><span><IosIcon name="moon"/> <SumText en="Theme" zh="主题"/></span>
         <select aria-label={translated(language,"App theme","应用主题")} value={appearance}
@@ -344,6 +355,7 @@ export function SettingsScreen() {
         zh="仅切换界面文字，不改动 Quest 原文或账号数据。"/></p>
     </section>
     <section className="ios-settings-group"><h2><SumText en="Account & Privacy" zh="账号与隐私"/></h2>
+      {status==="authenticated"&&session?.user?.id&&<GoogleAccountSetting key={session.user.id}/>}
       {accountLinks.map(([en,zh,href,icon])=><Link className="ios-setting ios-setting--link"
         key={href} href={href}>
         <span><IosIcon name={icon}/> {translated(language,en,zh)}</span>
@@ -359,6 +371,7 @@ export function SettingsScreen() {
         en="Native push delivery is not yet connected. No alerts are promised."
         zh="尚未连接原生推送服务，目前不保证收到提醒。"/></p>
     </section>
+    {status==="authenticated"&&session?.user?.id&&<AccountDeletion key={session.user.id}/>}
     {status==="authenticated"&&<button type="button" className="ios-signout"
       onClick={()=>void signOut({callbackUrl:"/app/today"})}>
       <SumText en="Sign out" zh="退出登录"/>

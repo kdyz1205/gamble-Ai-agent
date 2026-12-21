@@ -19,38 +19,38 @@ export function useOwnQuests(enabled=true) {
   const [revision,setRevision]=useState(0);
   const refresh=useCallback(()=>setRevision(value=>value+1),[]);
   const scope=enabled&&status==="authenticated"&&userId?JSON.stringify([userId,revision]):null;
-  const [snapshot,setSnapshot]=useState<{scope:string;quests:api.ChallengeData[];error:string}|null>(null);
+  const [snapshot,setSnapshot]=useState<{scope:string;quests:api.ChallengeData[];total:number;error:string}|null>(null);
   const current=scope&&snapshot?.scope===scope?snapshot:null;
   useEffect(()=>{
     if(!scope)return;
     let active=true;
     api.listChallenges({mine:true,limit:50}).then(data=>{
-      if(active)setSnapshot({scope,quests:data.challenges,error:""});
-    }).catch(error=>{if(active)setSnapshot({scope,quests:[],error:message(error)});});
+      if(active)setSnapshot({scope,quests:data.challenges,total:data.total,error:""});
+    }).catch(error=>{if(active)setSnapshot({scope,quests:[],total:0,error:message(error)});});
     return()=>{active=false;};
   },[scope]);
   // Gate at render time, before effects run: another identity never receives an
   // old owner's cached rows, even for a single render during session changes.
-  return {quests:current?.quests??emptyQuests,loading:enabled&&(status==="loading"||Boolean(scope&&!current)),
+  return {quests:current?.quests??emptyQuests,total:current?.total??0,loading:enabled&&(status==="loading"||Boolean(scope&&!current)),
     error:current?.error??"",refresh,signedIn:status==="authenticated"&&!!userId,userId,scope};
 }
 
 export function useOpenQuests(enabled = true) {
-  const [quests, setQuests] = useState<api.ChallengeData[]>([]);
-  const [loading, setLoading] = useState(enabled);
-  const [error, setError] = useState("");
+  const { status, data: session } = useSession();
+  const [result, setResult] = useState<{scope:string;quests:api.ChallengeData[];error:string}|null>(null);
   const [revision, setRevision] = useState(0);
+  const scope=enabled && status!=="loading" ? JSON.stringify([status,session?.user?.id,revision]) : null;
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   useEffect(() => {
-    if (!enabled) return;
+    if (!scope) return;
     let active = true;
-    setLoading(true); setError("");
     api.listChallenges({ status: "open", limit: 50 }).then(data => {
-      if (active) { setQuests(data.challenges); setLoading(false); }
-    }).catch(err => { if(active) {setLoading(false);setError(message(err));} });
+      if (active) setResult({scope,quests:data.challenges,error:""});
+    }).catch(err => { if(active) setResult({scope,quests:[],error:message(err)}); });
     return () => { active = false; };
-  }, [enabled,revision]);
-  return { quests, loading, error, refresh };
+  }, [scope]);
+  const current=result?.scope===scope ? result : null;
+  return { quests:current?.quests??emptyQuests, loading:enabled&&!current, error:current?.error??"", refresh };
 }
 
 export function useQuest(id:string|undefined) {
@@ -72,36 +72,37 @@ export function useQuest(id:string|undefined) {
 }
 
 export function usePublicActivity(enabled = true) {
-  const [events,setEvents] = useState<api.ActivityEventData[]>([]);
-  const [loading,setLoading] = useState(enabled);
-  const [error,setError] = useState("");
+  const {status,data:session}=useSession();
+  const [result,setResult]=useState<{scope:string;events:api.ActivityEventData[];error:string}|null>(null);
   const [revision,setRevision] = useState(0);
+  const scope=enabled && status!=="loading" ? JSON.stringify([status,session?.user?.id,revision]) : null;
   const refresh = useCallback(() => setRevision(value=>value+1),[]);
   useEffect(() => {
-    if (!enabled) return;
-    let active=true;setLoading(true);setError("");
+    if (!scope) return;
+    let active=true;
     api.getFeed(30).then(data => {
-      if(active) {setEvents(data.events);setLoading(false);}
-    }).catch(err=>{if(active){setError(message(err));setLoading(false);}});
+      if(active) setResult({scope,events:data.events,error:""});
+    }).catch(err=>{if(active)setResult({scope,events:[],error:message(err)});});
     return ()=>{active=false;};
-  },[enabled,revision]);
-  return {events,loading,error,refresh};
+  },[scope]);
+  const current=result?.scope===scope ? result : null;
+  return {events:current?.events??[],loading:enabled&&!current,error:current?.error??"",refresh};
 }
 
 export function useCreditBalance(enabled=true) {
   const {status,data:session}=useSession();
   const userId=session?.user?.id;
   const scope=enabled&&status==="authenticated"&&userId?userId:null;
-  const [snapshot,setSnapshot]=useState<{scope:string;credits:number|null;error:string}|null>(null);
+  const [snapshot,setSnapshot]=useState<{scope:string;credits:number|null;isReviewer:boolean;error:string}|null>(null);
   const current=scope&&snapshot?.scope===scope?snapshot:null;
   useEffect(()=>{
     if(!scope)return;
     let active=true;
-    api.getTokenStatus().then(data=>{if(active)setSnapshot({scope,credits:data.offChain.credits,error:""});})
-      .catch(error=>{if(active)setSnapshot({scope,credits:null,error:message(error)});});
+    api.getTokenStatus().then(data=>{if(active)setSnapshot({scope,credits:data.offChain.credits,isReviewer:data.isReviewer===true,error:""});})
+      .catch(error=>{if(active)setSnapshot({scope,credits:null,isReviewer:false,error:message(error)});});
     return()=>{active=false;};
   },[scope]);
-  return {credits:current?.credits??null,loading:enabled&&(status==="loading"||Boolean(scope&&!current)),error:current?.error??""};
+  return {isReviewer:current?.isReviewer===true,credits:current?.credits??null,loading:enabled&&(status==="loading"||Boolean(scope&&!current)),error:current?.error??""};
 }
 
 type GalleryEvidence={id:string;type:string;url:string|null;description:string|null;createdAt:string;questId:string;questTitle:string};

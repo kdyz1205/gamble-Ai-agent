@@ -1,4 +1,5 @@
 "use client";
+import {allowNativeProcessing} from "@/lib/native-permissions";
 import {interfaceCopy} from "@/lib/interface-copy";
 import {SumText,useSumLanguage} from "@/components/locale/SumLanguage";
 
@@ -305,6 +306,7 @@ function PactComposerContent({initialPrompt="",appMode=false,starterChoices=[],i
       return;
     }
     if(voicePhaseRef.current!=="idle")return;
+    if(!allowNativeProcessing("voice",uiLanguage))return;
     if(typeof MediaRecorder==="undefined"||!navigator.mediaDevices?.getUserMedia){
       setError(ui("This browser does not support microphone recording.","当前浏览器不支持麦克风录音。"));return;
     }
@@ -357,6 +359,7 @@ function PactComposerContent({initialPrompt="",appMode=false,starterChoices=[],i
     event.preventDefault();
     const message = input.trim();
     if (!message || !mountedRef.current || requestBusy.current || isSubmitting || voicePhaseRef.current!=="idle") return;
+    if(!allowNativeProcessing("draft",uiLanguage))return;
     requestBusy.current=true;
     editedBeforeRestore.current=true;
     // This message is now being sent. Do not restore it as a fresh unsent
@@ -895,6 +898,7 @@ function PactComposerContent({initialPrompt="",appMode=false,starterChoices=[],i
       </dialog>
       <AuthModal
         open={authOpen}
+        initialMode="register"
         onBeforeRedirect={() => {
           try {
             sessionStorage.setItem(COMPOSER_AUTH_CHECKPOINT, JSON.stringify({

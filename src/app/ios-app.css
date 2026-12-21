@@ -1224,6 +1224,9 @@
 .ios-app--night .ios-quiz-hero--compact p {color:#d2d7f4}
 .ios-app--night .ios-quiz-hero__phase {color:#e0e8ff;background:#3f4b7d;border-color:#7d8dd0}
 .ios-quiz-arena[data-vfx="static"] .ios-quiz-arena__sky,
+.ios-quiz-arena[data-vfx="static"] .ios-quiz-arena__pico,
+.ios-quiz-arena[data-vfx="static"] .ios-quiz-arena__aura,
+.ios-quiz-arena[data-vfx="static"] .ios-quiz-arena__versus-flash,
 .ios-quiz-arena[data-vfx="static"] .ios-quiz-arena__sparks span,
 .ios-quiz-arena[data-vfx="static"] .ios-quiz-arena__rift span {
   animation:none!important;

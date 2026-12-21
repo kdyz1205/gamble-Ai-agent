@@ -2,7 +2,9 @@ import { PrismaClient } from "@/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 
-const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };
+const globalForPrisma = globalThis as unknown as { prisma?: ReturnType<typeof createClient> };
+
+export const discoveryOmit = { discoveryLat: true, discoveryLng: true, discoveryCapturedAt: true } as const;
 
 /**
  * Serverless-aware Postgres pool:
@@ -26,7 +28,12 @@ function createClient() {
     connectionTimeoutMillis: 5_000,
   });
   const adapter = new PrismaPg(pool);
-  return new PrismaClient({ adapter });
+  // Discovery coordinates are server-side sorting inputs. Omit them by default
+  // even when a challenge is nested inside a review, acceptance or retry.
+  return new PrismaClient({
+    adapter,
+    omit: { challenge: discoveryOmit },
+  });
 }
 
 export const prisma = globalForPrisma.prisma || createClient();

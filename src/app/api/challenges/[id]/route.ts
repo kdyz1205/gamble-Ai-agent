@@ -3,6 +3,7 @@ import prisma from "@/lib/db";
 import { getAuthUser, unauthorized } from "@/lib/auth";
 import { cancelChallengeAtomic } from "@/lib/challenge-cancellation";
 import { canReadQuestProof } from "@/lib/quest-proof-access";
+import { blockedPeerIds } from "@/lib/user-blocks";
 
 /**
  * GET /api/challenges/[id] — Get a single challenge with full details
@@ -54,6 +55,21 @@ export async function GET(
 
   if (!challenge) {
     return Response.json({ error: "Challenge not found" }, { status: 404 });
+  }
+  // Hide stale invitation links without cutting players off from a committed
+  // match or restricting an independent reviewer's access to disputed proof.
+  if (challenge.status === "open") {
+    const viewer = await getAuthUser();
+    if (viewer && challenge.creatorId !== viewer.userId && !challenge.participants.some(
+      p => p.userId === viewer.userId && ["accepted", "completed"].includes(p.status),
+    )) {
+      const blocked = new Set(await blockedPeerIds(viewer.userId));
+      if (blocked.has(challenge.creatorId) || challenge.participants.some(p => blocked.has(p.userId))) {
+        return Response.json({ error: "Challenge not found" }, {
+          status: 404, headers: { "Cache-Control": "private, no-store" },
+        });
+      }
+    }
   }
   if (!await canReadQuestProof(challenge)) {
     return Response.json({ challenge: { ...challenge, evidence: [], judgments: [], verdictResponses: [], reviewCase: null,

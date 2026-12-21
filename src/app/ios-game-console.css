@@ -44,7 +44,7 @@
   background: rgba(31, 22, 71, .38);
   padding: 6px 9px;
   white-space: nowrap;
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: .025em;
   color: #f6f1ff;
 }
@@ -63,9 +63,11 @@
   margin: 10px 0 15px;
 }
 .ios-command-hud__welcome {
-  margin-bottom: 7px !important;
-  color: #d1caff;
-  font-size: 9px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #f7f5ff;
+  font-size: 11px;
   letter-spacing: .13em;
   font-weight: 850;
 }
@@ -80,8 +82,8 @@
 }
 .ios-app .ios-command-hud__hint {
   max-width: 225px;
-  color: #e4dcff;
-  font-size: 10px;
+  color: #f6f0ff;
+  font-size: 13px;
   line-height: 1.5;
 }
 .ios-command-hud__familiar {
@@ -127,10 +129,10 @@
   gap: 10px;
   min-height: 45px;
   border-radius: 14px;
-  background: #fbe5a9;
+  background: #ffe394;
   color: #302854 !important;
-  box-shadow: 0 5px 0 #d4a978;
-  font-size: 13px;
+  box-shadow: 0 4px 0 #d4a978;
+  font-size: 16px;
   font-weight: 850;
 }
 .ios-command-hud__primary svg:last-child { margin-left: auto; margin-right: 14px; }
@@ -167,8 +169,8 @@
 .ios-command-mode:nth-child(2) .ios-command-mode__icon { color: #167f72; background: #d7f4ed; }
 .ios-command-mode:nth-child(3) .ios-command-mode__icon { color: #c16c53; background: #ffecdd; }
 .ios-command-mode:nth-child(4) .ios-command-mode__icon { color: #a45e91; background: #ffe3f5; }
-.ios-command-mode strong { min-width: 0; font-size: 12px; line-height: 1.2; }
-.ios-command-mode small { min-width: 0; color: #807b9b; font-size: 9px; line-height: 1.35; }
+.ios-command-mode strong { min-width: 0; font-size: 14px; line-height: 1.2; }
+.ios-command-mode small { min-width: 0; color: #696480; font-size: 12px; line-height: 1.35; }
 .ios-command-quests { display: grid; gap: 13px; }
 .ios-command-section-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
 .ios-app .ios-command-section-header h2 { font-size: 21px; font-weight: 850; letter-spacing: -.04em; margin-top: 3px; color: #3c366a; }
@@ -182,9 +184,9 @@
 .ios-command-empty { display: flex; align-items: center; gap: 10px; padding: 14px 11px; background: #f4f2fd; border: 1px solid #e5ddf8; border-radius: 16px; color: #675eb5; }
 .ios-command-empty > svg { flex-shrink: 0; }
 .ios-command-empty > div { flex: 1; min-width: 0; }
-.ios-command-empty strong { display: block; font-size: 11px; line-height: 1.4; color: #48426f; }
-.ios-command-empty p { margin-top: 4px !important; color: #7e7699; font-size: 10px; line-height: 1.45; }
-.ios-command-signin { border: 0; border-radius: 11px; min-width: 62px; min-height: 37px; padding: 7px; color: white !important; background: #6c60d4; font-size: 10px !important; text-align: center; font-weight: 850; }
+.ios-command-empty strong { display: block; font-size: 14px; line-height: 1.4; color: #48426f; }
+.ios-command-empty p { margin-top: 4px !important; color: #645e80; font-size: 12px; line-height: 1.45; }
+.ios-command-signin { border: 0; border-radius: 11px; min-width: 62px; min-height: 44px; padding: 10px; color: white !important; background: #5949bc; font-size: 13px !important; text-align: center; font-weight: 850; }
 .ios-command-daily { padding: 12px; border-radius: 16px; border: 1px solid #e8e1f5; background: #fff; }
 .ios-command-daily > summary { cursor: pointer; display: flex; align-items: center; gap: 9px; list-style: none; min-height: 29px; font-size: 12px; font-weight: 800; color: #59517f; }
 .ios-command-daily > summary::-webkit-details-marker { display: none; }
@@ -225,4 +227,37 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ios-command-hud *, .ios-command-mode * { animation: none !important; transition: none !important; }
+}
+
+.ios-app .sum-install {
+  display:block; width:100%; border:1px solid #d3c9f6; border-radius:16px;
+  background:#f4f0ff; color:#4d3aa3; font-size:14px; font-weight:750; text-align:left;
+}
+.ios-app button.sum-install, .ios-app .sum-install summary {
+  padding:14px 16px; min-height:48px; cursor:pointer;
+}
+.ios-app .sum-install p { padding:0 16px 16px; font-weight:500; line-height:1.6; color:#504673; }
+@media (max-width:899px) {
+  .ios-app[data-view="today"] .ios-main { padding:14px 16px 32px; }
+  .ios-app[data-view="today"] .ios-main > * + * { margin-top:16px; }
+  .ios-app .ios-command-hud {
+    background:radial-gradient(ellipse at 90% 25%,#aa74e0,transparent 45%),
+      linear-gradient(120deg,#413586,#6448c6 70%,#8661dc);
+    box-shadow:0 7px 16px #534d9e24;
+  }
+  .ios-app .ios-command-hud__familiar { align-self:center; }
+  .ios-app .ios-command-hud__pico-label { display:none; }
+  .ios-app .ios-command-hud__content { margin:12px 0 18px; }
+  .ios-app .ios-command-hud h1 { font-size:clamp(23px,7vw,32px); letter-spacing:-.03em; line-height:1.12; }
+  .ios-app .ios-command-hud__primary { min-height:48px; }
+  .ios-app .ios-command-mode { grid-template-columns:34px minmax(0,1fr); gap:4px 8px; padding:10px; }
+  .ios-app .ios-command-mode__icon { width:34px; height:34px; }
+  .ios-app .ios-menu__row strong { font-size:14px; }
+}
+@media (max-width:374px) {
+  .ios-app .ios-command-hud__content { grid-template-columns:minmax(0,1fr) 84px; }
+  .ios-app :is(.ios-command-hud__halo, .ios-command-hud__pico) { width:82px; height:82px; }
+  .ios-app .ios-command-mode { grid-template-columns:minmax(0,1fr); }
+  .ios-app .ios-command-mode__icon { grid-row:auto; }
+  .ios-app .ios-command-empty > svg { display:none; }
 }

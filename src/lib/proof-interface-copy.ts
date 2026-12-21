@@ -9,7 +9,7 @@ const copy:Record<string,string>={
  'Re-record':'重新录制','Remove':'移除','proof preview':'证据预览','Back to upload options':'返回上传选项',
  'Public evidence link':'公开证据链接','Evidence description':'证据说明',
  'Describe what you did. What can the other player verify?':'描述实际发生的情况，以及另一位玩家可以核实的内容。',
- 'Keep the original agreed rules. Do not include passwords or private access links.':'请遵守已确认的规则，不要填写密码或私密访问链接。',
+ 'Public quest proof is visible to everyone. Anyone with an uploaded file’s link may open it. Keep private information out of your proof.':'公开挑战的证据所有人都能查看。拿到上传文件链接的人可能直接打开文件。请勿提交隐私信息。',
  'Submit proof':'提交证据','Uploading...':'正在上传…','Submitting...':'正在提交…','Upload progress':'上传进度','Uploading…':'正在上传…',
  'Photo evidence · image file · up to 80 MB':'照片证据 · 图片文件 · 不超过 80 MB',
  'Video evidence · video file · up to 80 MB':'视频证据 · 视频文件 · 不超过 80 MB',

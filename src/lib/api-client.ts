@@ -35,6 +35,7 @@ export interface TierInfo {
 }
 
 export interface TokenData {
+  isReviewer?: boolean;
   offChain: {
     credits: number;
     stats: { won: number; lost: number; bought: number };
@@ -218,6 +219,7 @@ export async function submitEvidence(id: string, data: {
 }
 
 export async function judgeChallenge(id: string, tier: 1 | 2 | 3 = 1, prefs?: {
+  deadlineOnly?: boolean;
   providerId?: string;
   model?: string;
 }): Promise<{

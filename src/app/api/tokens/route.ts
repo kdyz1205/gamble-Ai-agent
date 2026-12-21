@@ -14,6 +14,7 @@ export async function GET() {
     where: { id: user.userId },
     select: {
       credits: true,
+      isReviewer: true,
       totalCreditsWon: true,
       totalCreditsLost: true,
       totalCreditsBought: true,
@@ -32,6 +33,7 @@ export async function GET() {
   });
 
   return Response.json({
+    isReviewer: dbUser.isReviewer,
     offChain: {
       credits: dbUser.credits,
       stats: { won: dbUser.totalCreditsWon, lost: dbUser.totalCreditsLost, bought: dbUser.totalCreditsBought },
@@ -53,5 +55,5 @@ export async function GET() {
       sonnet: { id: 2, name: "Sonnet", priceUsd: 0.05, creditCost: TIER_MULTIPLIER[2], model: MODEL_TIERS.SONNET.model },
       opus:   { id: 3, name: "Opus",   priceUsd: 0.25, creditCost: TIER_MULTIPLIER[3], model: MODEL_TIERS.OPUS.model },
     },
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }

@@ -5,9 +5,10 @@ import { Pool } from "pg";
 
 const BASE = process.env.TEST_BASE_URL ?? "http://localhost:3017";
 
-test("real credentials registration records one welcome bonus; duplicate and wrong-password requests are safe", async ({ playwright }) => {
+test("real credentials registration records one welcome bonus; duplicate and wrong-password requests are safe", async ({ playwright, page }) => {
   const url = new URL(process.env.DATABASE_URL ?? "postgresql://missing");
-  test.skip(!["localhost", "127.0.0.1"].includes(url.hostname) || url.pathname !== "/summoner_verification", "Requires explicit isolated verification database");
+  test.skip(!["localhost", "127.0.0.1"].includes(url.hostname) || url.pathname !== "/summoner_verification"
+    || !["localhost", "127.0.0.1"].includes(new URL(BASE).hostname), "Requires explicit isolated verification database");
   const db = new Pool({ connectionString: process.env.DATABASE_URL });
   const run = randomUUID().replaceAll("-", "");
   const email = `registration-${run}@example.invalid`;
@@ -43,6 +44,22 @@ test("real credentials registration records one welcome bonus; duplicate and wro
     const loggedIn = await credentials(second, "login");
     expect(loggedIn.status()).toBe(200);
     expect((await (await second.get(`${BASE}/api/auth/session`)).json()).user.id).toBe(id);
+    // Reproduce the stale Google error that used to leave the dialog open
+    // even though NextAuth wrote a valid credentials session.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(BASE + "/auth/signin?error=Callback&callbackUrl=%2Fapp%2Fprofile");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("alert")).toContainText("Google sign-in could not finish");
+    await dialog.locator('input[type="email"]').fill(email);
+    await dialog.locator('input[type="password"]').fill(password);
+    await dialog.locator('button[type="submit"]').click();
+    await expect(page).toHaveURL(BASE + "/app/profile", { timeout: 15000 });
+    await expect(page.locator(".ios-profile-head h1")).toHaveText(username);
+    await page.reload();
+    await expect(page.locator(".ios-profile-head h1")).toHaveText(username);
+    await page.goto(BASE + "/enter");
+    await expect(page.locator(".sum-scene-account")).toHaveAttribute("href", "/app/profile");
+    expect((await (await page.request.get(BASE + "/api/auth/session")).json()).user.id).toBe(id);
     console.log(JSON.stringify({ registrationHttp: registered.status(), duplicateHttp: duplicate.status(), wrongPasswordHttp: wrongPassword.status(), loginHttp: loggedIn.status(), bonusRows: 1, credits: 50 }));
   } finally {
     await first.dispose(); await second.dispose();
