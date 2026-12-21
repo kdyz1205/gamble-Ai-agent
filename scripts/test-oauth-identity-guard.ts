@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import bcrypt from 'bcryptjs';
 import prisma from '../src/lib/db';
-import { authOptions } from '../src/lib/auth-options';
+import { authOptions, googleProviders } from '../src/lib/auth-options';
 import { provisionSignupUser, OAuthLinkRequiredError, OAuthEmailVerificationError } from '../src/lib/auth-provisioning';
 
 async function main() {
@@ -13,7 +13,14 @@ async function main() {
   const run=randomUUID().replaceAll('-','');const email=(label:string)=>`${label}_${run}@example.invalid`;
   const password=randomUUID();const passwordHash=await bcrypt.hash(password,8);
   let passed=0;const pass=(s:string)=>{passed++;console.log(`PASS ${s}`);};
-  const googleProvider=authOptions.providers.find(p=>p.id==='google') as {options?:{allowDangerousEmailAccountLinking?:boolean}};
+  for (const empty of [undefined, "", "   "]) {
+    assert.deepEqual(googleProviders(empty,"test-secret"),[]);
+    assert.deepEqual(googleProviders("test-client",empty),[]);
+  }
+  assert.equal(authOptions.providers.some(p=>p.id==="google"),
+    Boolean(process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()));
+  const [googleProvider] = googleProviders("test-client","test-secret");
+  assert.equal(googleProvider.id,"google");
   assert.equal(googleProvider.options?.allowDangerousEmailAccountLinking,false);
   const pre=await provisionSignupUser({source:'credentials',email:email('preregistered'),username:`pre_${run}`,passwordHash});
   const state=async()=>({user:await prisma.user.findUniqueOrThrow({where:{id:pre.id}}),accounts:await prisma.account.findMany({where:{userId:pre.id}}),credits:await prisma.creditTx.findMany({where:{userId:pre.id}})});

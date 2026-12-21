@@ -18,7 +18,48 @@ test.describe("Summoners World entry, auth and recovery", () => {
     await expect(page).toHaveURL(/\/auth\/signin$/);
     await expect(page.getByRole("dialog")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Welcome back, Summoner" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Continue with Google" })).toBeVisible();
+    const providers = await (await page.request.get("/api/auth/providers")).json();
+    if (providers.google) {
+      await expect(page.getByRole("button", { name: "Continue with Google" })).toBeVisible();
+    } else {
+      await expect(page.getByTestId("google-unavailable")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Continue with Google" })).toHaveCount(0);
+    }
+    await expect(page.locator('input[type="email"]')).toBeVisible();
+  });
+
+  test("NextAuth startup errors stay visible without restarting Google or losing email login", async ({ page }) => {
+    const attempts: string[] = [];
+    page.on("request", r => { if (r.url().includes("/api/auth/signin/google")) attempts.push(r.method()); });
+    await page.goto("/auth/signin?error=OAuthSignin&callbackUrl=%2Fapp%2Fprofile");
+    await expect(page.getByRole("alert")).toContainText("Google sign-in could not start");
+    await expect(page.locator('input[type="password"]')).toBeVisible();
+    expect(attempts).toEqual([]);
+  });
+
+  test("unavailable Google never sends a preview sign-in attempt or transfers invitation data", async ({ page }) => {
+    await page.route("**/api/auth/providers", route => route.fulfill({json:{ credentials:{id:"credentials"} }}));
+    await page.goto("/auth/signin?callbackUrl=%2Fjoin%2Fprivate%3Finvite%3Dprivate-test");
+    await expect(page.getByTestId("google-unavailable")).toBeVisible();
+    await expect(page.getByRole("button", {name:"Continue with Google"})).toHaveCount(0);
+    await expect(page.locator('input[type="email"]')).toBeEditable();
+    if (new URL(page.url()).hostname.endsWith(".vercel.app")) {
+      await expect(page.getByRole("link",{name:/Google.*summoner\.world/})).toHaveAttribute("href","https://summoner.world/auth/signin");
+    }
+  });
+
+  test("retries a failed provider lookup without clearing the email", async ({ page }) => {
+    let checks = 0;
+    await page.route("**/api/auth/providers", route => ++checks === 1
+      ? route.fulfill({status:503, json:{}})
+      : route.fulfill({json:{google:{id:"google",type:"oauth"}}}));
+    await page.goto("/auth/signin");
+    const email = page.locator('input[type="email"]');
+    await email.fill("keep-me@example.invalid");
+    await page.getByRole("button",{name:/load sign-in options/}).click();
+    await expect(page.getByRole("button",{name:"Continue with Google"})).toBeVisible();
+    await expect(email).toHaveValue("keep-me@example.invalid");
+    expect(checks).toBe(2);
   });
 
   test("mobile login does not show the application dock over the modal", async ({ page }) => {

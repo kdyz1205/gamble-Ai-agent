@@ -7,7 +7,7 @@ import PicoFamiliar from "@/components/familiar/PicoFamiliar";
 import AuthModal from "@/components/AuthModal";
 import { safeAuthReturnTo } from "@/lib/auth-client-flow";
 
-export default function SignInPortal({ callbackUrl }: { callbackUrl?: string }) {
+export default function SignInPortal({ callbackUrl, signInError }: { callbackUrl?: string; signInError?: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(true);
   const signedIn = useRef(false);
@@ -31,6 +31,7 @@ export default function SignInPortal({ callbackUrl }: { callbackUrl?: string }) 
       <AuthModal
         open={open}
         initialMode="login"
+        signInError={signInError}
         returnTo={destination}
         onClose={() => { setOpen(false); if (!signedIn.current) router.replace("/"); }}
         onSuccess={() => { signedIn.current = true; router.replace(destination); }}

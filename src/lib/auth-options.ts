@@ -7,16 +7,24 @@ import prisma from "./db";
 import bcrypt from "bcryptjs";
 import { authErrorBoundary, provisionSignupUser, OAuthEmailVerificationError } from "./auth-provisioning";
 
+// NextAuth lists every registered provider even when the client credentials
+// are missing. In that case starting OAuth sends users back to the same form.
+export function googleProviders(id?: string, secret?: string) {
+  const clientId = id?.trim();
+  const clientSecret = secret?.trim();
+  if (!clientId || !clientSecret) return [];
+  return [GoogleProvider({
+    clientId, clientSecret,
+    // Email equality never authorizes merging a credential identity.
+    allowDangerousEmailAccountLinking: false,
+  })];
+}
+
 export const authOptions: NextAuthOptions = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   adapter: PrismaAdapter(prisma as any) as Adapter,
   providers: [
-    GoogleProvider({
-      clientId: process.env.GOOGLE_CLIENT_ID!,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-      // Email equality never authorizes merging a credential identity.
-      allowDangerousEmailAccountLinking: false,
-    }),
+    ...googleProviders(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET),
     CredentialsProvider({
       name: "credentials",
       credentials: {

@@ -1,6 +1,7 @@
 "use client";
 import {interfaceCopy} from "@/lib/interface-copy";
 import {nativeApp} from "@/lib/native-permissions";
+import { CANONICAL_SITE_ORIGIN } from "@/lib/canonical-host";
 import {SumText,SumLanguageSwitch,useSumLanguage} from "@/components/locale/SumLanguage";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -17,6 +18,7 @@ interface Props {
   onBeforeRedirect?: () => void;
   initialMode?: "login" | "register";
   returnTo?: string;
+  signInError?: string;
 }
 
 // Shared Summoners World storybook palette — also used by /enter and /app.
@@ -32,7 +34,7 @@ const PINK = "var(--storybook-blush)";
 const ROSE_BG = "#fff0ed";
 const ROSE_TEXT = "#94473E";
 
-export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, initialMode = "register", returnTo }: Props) {
+export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, initialMode = "register", returnTo, signInError }: Props) {
   const fieldId=useId();
   const uiLanguage=useSumLanguage();
   const t=(text:string)=>interfaceCopy(uiLanguage,text);
@@ -46,6 +48,8 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
   const [mounted, setMounted] = useState(false);
   const [webviewWarning, setWebviewWarning] = useState(false);
   const [webviewCopyNotice, setWebviewCopyNotice] = useState("");
+  const [google, setGoogle] = useState<"loading" | "available" | "unavailable" | "offline">("loading");
+  const [retryProviders, setRetryProviders] = useState(0);
   const [attempts] = useState(createAuthAttemptController);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelPending = useCallback(() => {
@@ -62,6 +66,29 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
   // Showing the dialog only after hydration avoids React hydration error #418.
   useEffect(() => setMounted(true), []);
 
+  useEffect(() => {
+    if (!open || nativeApp()) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      controller.abort();
+      setGoogle("offline");
+    }, 8000);
+    setGoogle("loading");
+    fetch("/api/auth/providers", { signal: controller.signal, cache: "no-store", redirect: "error" })
+      .then(async response => {
+        if (!response.ok) throw new Error("Sign-in methods unavailable");
+        const methods = await response.json();
+        if (!controller.signal.aborted) {
+          setGoogle(methods?.google?.id === "google" && methods.google.type === "oauth" ? "available" : "unavailable");
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setGoogle("offline");
+      })
+      .finally(() => clearTimeout(timeout));
+    return () => { clearTimeout(timeout); controller.abort(); };
+  }, [open, retryProviders]);
+
   // Reset transient state whenever modal closes so re-opening gives a clean slate
   // (fixes "modal closed but stuck" — old success/error/loading flags could keep
   // the overlay visible).
@@ -73,6 +100,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
       setSuccess(false);
       setWebviewWarning(false);
       setWebviewCopyNotice("");
+      setGoogle("loading");
     } else {
       setMode(initialMode);
     }
@@ -99,6 +127,8 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
     const ua = navigator.userAgent || "";
     // Classic in-app webview signatures
     if (/FB_IAB|FBAN|FBAV|Instagram|Line\/|MicroMessenger|QQBrowser|Weibo|Twitter|TikTok|Snapchat/i.test(ua)) return true;
+    // A Home Screen web app can lack the Safari token too.
+    if ((navigator as Navigator & { standalone?: boolean }).standalone === true) return false;
     // iOS WKWebView — an app embeds Safari's engine but without the URL bar
     // Heuristic: iPhone/iPad + "AppleWebKit" but NO "Safari/" token means webview
     if (/(iPhone|iPad|iPod)/i.test(ua) && !/Safari\//i.test(ua)) return true;
@@ -109,7 +139,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
 
 
   const handleGoogleLogin = async () => {
-    if (!open) return;
+    if (!open || nativeApp() || google !== "available") return;
     if (isBlockedWebview()) {
       setWebviewWarning(true);
       return;
@@ -192,6 +222,9 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
   };
 
   if (!mounted) return null;
+  const preview = window.location.hostname.endsWith(".vercel.app");
+  const native = nativeApp();
+  const googleUnavailable = google === "unavailable" || (preview && signInError === "OAuthSignin");
 
   return createPortal(
     <AnimatePresence>
@@ -317,7 +350,7 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                   <div className="mb-4 px-4 py-3 rounded-2xl text-xs font-semibold leading-relaxed"
                     style={{ background: ROSE_BG, color: ROSE_TEXT, border: `1px solid ${ROSE_TEXT}33` }}>
                     <p className="mb-2">
-                      Google blocks sign-in from in-app browsers. Open this page in <b>Safari</b> <SumText en="or" zh="或"/> <b>Chrome</b> directly, or use email + password below.
+                      <SumText en="Open this page in Safari or Chrome for Google sign-in, or use email below." zh="请用 Safari 或 Chrome 打开此页进行 Google 登录，也可以在下方用邮箱登录。"/>
                     </p>
                     <button
                       type="button"
@@ -328,7 +361,23 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
                   </div>
                 )}
 
-                {!nativeApp() && <>
+                {!native && googleUnavailable && (
+                  <div data-testid="google-unavailable" className="mb-4 text-center text-sm leading-relaxed" style={{color:NAVY}}>
+                    {preview ? <>
+                      <a className="block rounded-full border py-3 font-semibold" style={{background:"white",borderColor:NAVY_FAINT}}
+                        href={CANONICAL_SITE_ORIGIN + "/auth/signin"} referrerPolicy="no-referrer">
+                        <SumText en="Use Google on summoner.world" zh="前往 summoner.world 使用 Google 登录"/>
+                      </a>
+                      <p className="mt-2 text-xs"><SumText en="Google opens the live site. To stay in this preview, use email below." zh="Google 登录会打开正式站。留在预览版请用下方邮箱登录。"/></p>
+                    </> : <SumText en="Google sign-in is unavailable here. Use email below." zh="本站暂时无法使用 Google 登录，请使用下方邮箱。"/>}
+                  </div>
+                )}
+                {!native && !googleUnavailable && google === "offline" && (
+                  <button type="button" className="mb-4 w-full py-3 text-sm font-semibold" onClick={() => setRetryProviders(n => n+1)}>
+                    <SumText en="Couldn't load sign-in options. Retry" zh="加载登录方式失败，点此重试"/>
+                  </button>
+                )}
+                {!native && !googleUnavailable && google === "available" && <>
                 <motion.button
                   type="button"
                   onClick={handleGoogleLogin}
@@ -372,6 +421,15 @@ export default function AuthModal({ open, onClose, onSuccess, onBeforeRedirect, 
 
                 </>}
                 {/* Error */}
+                {signInError && !error && !success && !loading && (
+                  <p role="alert" className="mb-4 rounded-2xl px-4 py-3 text-sm" style={{color:ROSE_TEXT,background:ROSE_BG}}>
+                    {signInError === "OAuthSignin"
+                      ? <SumText en="Google sign-in could not start. You are still signed out." zh="无法启动 Google 登录，当前尚未登录。"/>
+                      : signInError === "OAuthAccountNotLinked"
+                      ? <SumText en="This email already has an account. Use your original sign-in method." zh="此邮箱已有账号，请使用原来的方式登录。"/>
+                      : <SumText en="Sign-in did not finish. Try again or use email." zh="登录未完成，请重试或使用邮箱。"/>}
+                  </p>
+                )}
                 <AnimatePresence>
                   {error && (
                     <motion.div
