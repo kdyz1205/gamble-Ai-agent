@@ -21,6 +21,8 @@ test("install on the selected simulator without re-enumerating devices after boo
 });
 const archive = workflow.jobs["unsigned-ios-archive"];
 const signing = workflow.jobs["signed-app-store-export"];
+const appleSecrets = ["APP_STORE_CONNECT_API_KEY_BASE64","APP_STORE_CONNECT_KEY_ID","APP_STORE_CONNECT_ISSUER_ID","APPLE_TEAM_ID"];
+const distributionSecrets = ["SUMMON_DISTRIBUTION_P12","SUMMON_DISTRIBUTION_PASSWORD","SUMMON_APPSTORE_PROFILE"];
 const entry = archive.steps.find(step => step.id === "release");
 const branch = "codex/summoner-mobile-app-20261220";
 const sha = "a".repeat(40);
@@ -120,18 +122,28 @@ test("the signing job blocks upload retries even when a rerun reuses the archive
   // Run the workflow shell verbatim. Replace only macOS tools and the upload subprocess.
   const shell = process.platform==="win32" ? join(process.env.ProgramFiles,"Git","bin","bash.exe") : "bash";
   const stub = 'xcrun() { echo 26.3; }\nbash() { echo "$* build=$SUM_IOS_BUILD_NUMBER"; }\n';
-  function run(step, operation, attempt, number="") {
+  function run(step, operation, attempt, number="", missing=[]) {
     const r=spawnSync(shell,["--noprofile","--norc","-s"],{
       encoding:"utf8",input:stub+step.run,
       env:{...env, GITHUB_RUN_ATTEMPT:String(attempt), SUM_IOS_OPERATION:operation,
         SUM_IOS_TARGET:"production", SUM_IOS_BUILD_NUMBER:number,
-        ...Object.fromEntries(Object.keys(upload.env).map(k=>[k,"fixture"]))},
+        ...Object.fromEntries(Object.keys(step.env ?? {}).map(k=>[k,missing.includes(k) ? "" : "fixture"]))},
     });
     if (r.error) throw r.error;
     return r;
   }
   assert.match(run(prepare,"--sign-prepared",1).stdout,/ios-upload\.sh --prepare/);
   assert.match(run(upload,"--sign-prepared",1,"2546.5.8").stdout,/--sign-prepared build=2546\.5\.8/);
+  for (const name of [...appleSecrets,...distributionSecrets]) {
+    const r=run(upload,"--sign-prepared",1,"2546.5.8",[name]);
+    assert.equal(r.status,1,"Signing must require "+name);
+    assert.doesNotMatch(r.stdout,/ios-upload\.sh/);
+  }
+  for (const name of appleSecrets) {
+    const r=run(upload,"--status",1,"2546.5.8",[name,...distributionSecrets]);
+    assert.equal(r.status,1,"Status checks must require "+name);
+    assert.doesNotMatch(r.stdout,/ios-upload\.sh/);
+  }
   for (const [op,attempt] of [["--sign-prepared",2],["--sign-prepared",3],["--status",1],["",1],["--upload",1]]) {
     for (const step of [prepare,upload]) {
       const r=run(step,op,attempt,op==="--status"?"":"2546.5.8");
@@ -143,7 +155,9 @@ test("the signing job blocks upload retries even when a rerun reuses the archive
     const r=run(prepare,"--status",attempt,"2546.5.8");
     assert.equal(r.status,0,r.stderr);
     assert.equal(r.stdout,"");
-    assert.equal(run(upload,"--status",attempt,"2546.5.8").stdout,"scripts/ios-upload.sh --status build=2546.5.8\n");
+    const status=run(upload,"--status",attempt,"2546.5.8",distributionSecrets);
+    assert.equal(status.status,0,status.stderr);
+    assert.equal(status.stdout,"scripts/ios-upload.sh --status build=2546.5.8\n");
   }
 });
 test("wrong source, pull requests, unprotected refs and access-policy drift cannot authorize signing", () => {
@@ -163,9 +177,9 @@ test("wrong source, pull requests, unprotected refs and access-policy drift cann
     assert.equal(r.stdout,"");
   }
 });
-test("App Store export signs without requesting a development profile or a registered phone", () => {
-  const script = readFileSync(join(__dirname, "ios-upload.sh"), "utf8");
-  const start = script.indexOf("auth=(");
+test("App Store export uses manual distribution signing without requesting a development profile or registered phone", () => {
+  const script = readFileSync(join(__dirname, "ios-upload.sh"), "utf8").replace(/\r\n/g,"\n");
+  const start = script.indexOf("npm run ios:archive --");
   const end = script.indexOf("ipas=(", start);
   assert.ok(start > 0 && end > start);
   const commands = script.slice(start, end);
@@ -174,26 +188,31 @@ test("App Store export signs without requesting a development profile or a regis
     "set -eu",
     'key="fake key.p8"; tmp="private path"; APPLE_TEAM_ID=FIXTURE123; SUM_IOS_BUILD_NUMBER=123.4.5',
     "APP_STORE_CONNECT_KEY_ID=FIXTURE456; APP_STORE_CONNECT_ISSUER_ID=issuer",
-    'node() { :; }; plutil() { echo "plutil $*"; }',
+    'node() { echo "$*"; }; plutil() { :; }',
+    'source() { echo "source $*"; }',
     'npm() { echo "$* options=${SUM_IOS_EXPORT_OPTIONS:-}"; }',
     commands,
   ].join("\n");
-  const run = spawnSync(shell, ["--noprofile","--norc","-s"], {encoding:"utf8",input});
+  const run = spawnSync(shell, ["--noprofile","--norc","-s"], {encoding:"utf8",input,env:{}});
   assert.equal(run.status, 0, run.stderr);
-  const lines = run.stdout.split("\n");
-  const archiveArgs = lines.find(l => l.startsWith("run ios:archive --"));
+  const [archiveArgs,...steps] = run.stdout.trimEnd().split("\n");
+  assert.match(archiveArgs, /^run ios:archive -- /);
   assert.match(archiveArgs, /CODE_SIGNING_ALLOWED=NO/);
   assert.match(archiveArgs, /CODE_SIGNING_REQUIRED=NO/);
   assert.match(archiveArgs, /CURRENT_PROJECT_VERSION=123\.4\.5/);
-  assert.doesNotMatch(archiveArgs, /allowProvisioningUpdates|authenticationKey|fake key/);
-  assert.ok(lines.some(l=>l.includes("plutil -insert teamID -string FIXTURE123 -o private path/ExportOptions.plist ios/App/ExportOptions.plist")));
-  const exportArgs = lines.find(l => l.startsWith("run ios:export --"));
-  assert.match(exportArgs, /-allowProvisioningUpdates -authenticationKeyPath fake key.p8/);
-  assert.match(exportArgs, /options=private path\/ExportOptions.plist/);
-  assert.doesNotMatch(exportArgs, /CODE_SIGNING_ALLOWED=NO/);
-  assert.ok(require("../package.json").scripts["ios:export"].includes('"${SUM_IOS_EXPORT_OPTIONS:-ios/App/ExportOptions.plist}"'));
+  assert.deepEqual(steps,[
+    "scripts/ios-check-bundle.cjs ios/build/SummonWorld.xcarchive/Products/Applications/App.app",
+    "scripts/ios-upload.cjs bundle private path/info.json",
+    "source scripts/ios-sign.sh",
+    "run ios:export options=private path/ExportOptions.plist",
+  ]);
+  const scripts = require("../package.json").scripts;
+  for (const value of [commands,run.stdout,scripts["ios:archive"],scripts["ios:export"]]) {
+    assert.doesNotMatch(value, /allowProvisioningUpdates|authenticationKey|fake key/);
+  }
+  assert.ok(scripts["ios:export"].includes('"${SUM_IOS_EXPORT_OPTIONS:-ios/App/ExportOptions.plist}"'));
 });
-test("signed export alone receives the four Apple secrets after the verified archive", () => {
+test("signed export alone receives the Apple API and distribution secrets after the verified archive", () => {
   assert.deepEqual(workflow.on.push,{tags});
   assert.ok(workflow.on.workflow_dispatch);
   assert.equal(signing.needs,"unsigned-ios-archive");
@@ -204,7 +223,8 @@ test("signed export alone receives the four Apple secrets after the verified arc
   const secretSteps = Object.values(workflow.jobs).flatMap(j=>j.steps).filter(s=>JSON.stringify(s).includes("secrets."));
   assert.equal(secretSteps.length,1);
   assert.ok(signing.steps.indexOf(secretSteps[0]) > signing.steps.findIndex(s=>s.run?.includes("git ls-remote")));
-  for(const name of ["APP_STORE_CONNECT_API_KEY_BASE64","APP_STORE_CONNECT_KEY_ID","APP_STORE_CONNECT_ISSUER_ID","APPLE_TEAM_ID"]) {
+  assert.deepEqual(Object.keys(secretSteps[0].env).sort(),[...appleSecrets,...distributionSecrets].sort());
+  for(const name of [...appleSecrets,...distributionSecrets]) {
     assert.equal(secretSteps[0].env[name],"${{ secrets."+name+" }}");
     assert.ok(secretSteps[0].run.includes("${"+name+":?"));
   }

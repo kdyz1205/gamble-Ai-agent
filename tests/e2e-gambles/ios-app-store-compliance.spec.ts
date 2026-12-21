@@ -134,7 +134,8 @@ test.describe("iOS App Store compliance artifacts", () => {
     for (const step of [
       "node scripts/ios-upload.cjs preflight",
       "npm run ios:archive --",
-      "npm run ios:export --",
+      "source scripts/ios-sign.sh",
+      "npm run ios:export",
       "codesign --verify --strict",
       "xcrun altool --validate-app",
       "node scripts/ios-upload.cjs target",

@@ -13,7 +13,7 @@ on:
       - "ios/**"
       - "ios-shell/**"
       - "scripts/ios-*.cjs"
-      - "scripts/ios-upload.sh"
+      - "scripts/ios-*.sh"
       - "scripts/test-ios-*.cjs"
       - "scripts/ios-*.swift"
       - "src/components/ios/**"
@@ -280,12 +280,20 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SUMMON_DISTRIBUTION_P12: ${{ secrets.SUMMON_DISTRIBUTION_P12 }}
+          SUMMON_DISTRIBUTION_PASSWORD: ${{ secrets.SUMMON_DISTRIBUTION_PASSWORD }}
+          SUMMON_APPSTORE_PROFILE: ${{ secrets.SUMMON_APPSTORE_PROFILE }}
         run: |
           set -euo pipefail
           : "${APP_STORE_CONNECT_API_KEY_BASE64:?Missing App Store Connect key}"
           : "${APP_STORE_CONNECT_KEY_ID:?Missing App Store Connect key ID}"
           : "${APP_STORE_CONNECT_ISSUER_ID:?Missing App Store Connect issuer}"
           : "${APPLE_TEAM_ID:?Missing Apple team}"
+          if [[ "$SUM_IOS_OPERATION" == --sign-prepared ]]; then
+            : "${SUMMON_DISTRIBUTION_P12:?Missing distribution certificate}"
+            : "${SUMMON_DISTRIBUTION_PASSWORD:?Missing certificate password}"
+            : "${SUMMON_APPSTORE_PROFILE:?Missing App Store profile}"
+          fi
           if [[ -z "$SUM_IOS_BUILD_NUMBER" ]]; then
             echo "::error::Missing validated build number"
             exit 1

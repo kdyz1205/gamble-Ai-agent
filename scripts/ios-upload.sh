@@ -12,7 +12,10 @@ esac
 umask 077
 # Never pass key bytes to npm, project build phases, or child processes.
 credential="${APP_STORE_CONNECT_API_KEY_BASE64:-}"
-unset APP_STORE_CONNECT_API_KEY_BASE64
+distribution="${SUMMON_DISTRIBUTION_P12:-}"
+password="${SUMMON_DISTRIBUTION_PASSWORD:-}"
+profile="${SUMMON_APPSTORE_PROFILE:-}"
+unset APP_STORE_CONNECT_API_KEY_BASE64 SUMMON_DISTRIBUTION_P12 SUMMON_DISTRIBUTION_PASSWORD SUMMON_APPSTORE_PROFILE
 export SUM_IOS_TARGET="${SUM_IOS_TARGET:-production}"
 if [[ "$mode" == --status ]]; then
   # The Apple build number identifies the upload, independent of the web URL.
@@ -68,7 +71,7 @@ if [[ "$mode" == --status ]]; then
 fi
 [[ "${APPLE_TEAM_ID:-}" =~ ^[A-Z0-9]{10}$ ]] || { echo 'Missing Apple Developer team' >&2; exit 1; }
 node scripts/ios-upload.cjs preflight "$key"
-auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID")
+[[ -n "$distribution" && -n "$password" && -n "$profile" ]] || { echo 'Missing distribution identity or profile' >&2; exit 1; }
 # A development-signed archive requires a registered device. Sign for distribution
 # at export instead, keeping the release team out of the checked-in plist.
 npm run ios:archive -- CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" CURRENT_PROJECT_VERSION="$SUM_IOS_BUILD_NUMBER"
@@ -78,8 +81,8 @@ verify_bundle() {
   node scripts/ios-upload.cjs bundle "$tmp/info.json"
 }
 verify_bundle ios/build/SummonWorld.xcarchive/Products/Applications/App.app
-plutil -insert teamID -string "$APPLE_TEAM_ID" -o "$tmp/ExportOptions.plist" ios/App/ExportOptions.plist
-SUM_IOS_EXPORT_OPTIONS="$tmp/ExportOptions.plist" npm run ios:export -- "${auth[@]}"
+source scripts/ios-sign.sh
+SUM_IOS_EXPORT_OPTIONS="$tmp/ExportOptions.plist" npm run ios:export
 ipas=(ios/build/AppStore/*.ipa)
 [[ "${#ipas[@]}" == 1 && -f "${ipas[0]}" ]]
 ipa="${ipas[0]}"
@@ -88,6 +91,7 @@ apps=("$tmp"/ipa/Payload/*.app)
 [[ "${#apps[@]}" == 1 && -d "${apps[0]}" ]]
 verify_bundle "${apps[0]}"
 codesign --verify --strict --deep "${apps[0]}"
+cmp -s "$tmp/Summon.mobileprovision" "${apps[0]}/embedded.mobileprovision" || { echo "Unexpected embedded profile" >&2; exit 1; }
 codesign -dv --verbose=4 "${apps[0]}" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID" >/dev/null
 SUM_IOS_IPA_SHA256="$(shasum -a 256 "$ipa" | awk '{print $1}')"
 export SUM_IOS_IPA_SHA256
