@@ -4,6 +4,21 @@ const {join} = require("node:path");
 const {spawnSync} = require("node:child_process");
 const test = require("node:test");
 const workflow = require("js-yaml").load(readFileSync(join(__dirname, "../.github/workflows/ios-release.yml"), "utf8"));
+test("install on the selected simulator without re-enumerating devices after boot", () => {
+  const steps = workflow.jobs["simulator-smoke"].steps;
+  const select = steps.find(step => step.run?.includes("simctl list devices"));
+  const smoke = steps.find(step => step.run?.includes('"bootstatus"'));
+  assert.ok(steps.indexOf(select) < steps.indexOf(smoke));
+  assert.match(select.run, /IOS_SIMULATOR_UDID=/);
+  assert.doesNotMatch(smoke.run, /(?:simctl|simctl_checked)\s+list\b/);
+  let offset = 0;
+  for (const action of ['sim="$IOS_SIMULATOR_UDID"', '"bootstatus"', 'install "$sim" "$app"',
+    'launch "$sim" "$bundle"', 'io "$sim" screenshot "$shot"', 'verify-screen" "$shot"']) {
+    const position = smoke.run.indexOf(action, offset);
+    assert.ok(position >= offset, "Missing or reordered simulator verification: " + action);
+    offset = position + action.length;
+  }
+});
 const archive = workflow.jobs["unsigned-ios-archive"];
 const signing = workflow.jobs["signed-app-store-export"];
 const entry = archive.steps.find(step => step.id === "release");

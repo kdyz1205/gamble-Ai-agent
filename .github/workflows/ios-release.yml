@@ -394,6 +394,9 @@ jobs:
           sim="$IOS_SIMULATOR_UDID"
           app="$RUNNER_TEMP/simulator-install/App.app"
           test -d "$app"
+          # Capture the inventory used for selection. A second global device list
+          # has stalled after boot even when the selected device is ready.
+          cp "$RUNNER_TEMP/ios-devices.json" ios/build/simulator-evidence/ios-devices.json
           check_preview() {
             if [[ "$SUM_IOS_TARGET" == preview ]]; then
               SUM_IOS_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist") \
@@ -416,9 +419,8 @@ jobs:
             echo "Simulator stage $1" >&2
             python3 - "$@" <<'PY'
           import subprocess,sys
-          # A cold first launch on hosted macOS can exhaust the normal 90 s
-          # command limit. Keep one launch and the independent screen check.
-          limit = 180 if sys.argv[1] == "launch" else 90
+          # Bound the first device requests separately from screenshot capture.
+          limit = 180 if sys.argv[1] in ("install", "launch") else 90
           try:
               subprocess.run(["xcrun","simctl",*sys.argv[1:]],check=True,timeout=limit)
           except subprocess.TimeoutExpired:
@@ -426,7 +428,6 @@ jobs:
               sys.exit(124)
           PY
           }
-          simctl_checked list devices available > ios/build/simulator-evidence/simulators.txt
           simctl_checked install "$sim" "$app"
           bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
           test "$bundle" = "com.summonworld.app"
