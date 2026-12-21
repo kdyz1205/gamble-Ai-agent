@@ -1,5 +1,6 @@
 {
   "appName": "Summon World",
+  "appleId": "6850142910",
   "bundleId": "com.summonworld.app",
   "sku": "summon-world-ios",
   "primaryCategory": "Lifestyle",
@@ -9,17 +10,19 @@
   "marketingUrl": "https://summoner.world/enter",
   "localizations": {
     "en-US": {
+      "name": "Summon World – Friend Quests",
       "subtitle": "Friendly challenges with proof",
       "description": "Turn a friendly challenge into a Quest. Describe what you want to do, agree on what counts and invite a friend.\n\nSet a deadline and decide what proof to share. When the Quest ends, open the result to see the decision and its explanation. Your Quest history keeps invitations and finished challenges together.\n\nMeet Pico, your companion, and play through the first story chapter. Quests use in-app points with no cash value.",
       "keywords": "friends,goals,proof,challenge,habits,progress,teamwork,quest"
     },
     "zh-Hans": {
+      "name": "Summon World – 好友挑战",
       "subtitle": "和朋友约定挑战，用证据记录结果",
       "description": "把和朋友的约定变成一场 Quest。说说想挑战什么，确认规则，再把邀请发给朋友。\n\n商量好截止时间和需要提交的证据。挑战结束后，打开结果查看判定与理由。你还可以在挑战记录里找到邀请和已经完成的对局。\n\n认识你的冒险伙伴 Pico，体验第一章故事。应用内积分没有现金价值。",
       "keywords": "朋友,目标,运动,习惯,对决,打卡,成长,任务,进度,伙伴"
     }
   },
-  "reviewNotes": "Summon World is for creating Quests with friends, submitting proof and reviewing an AI-assisted result. No real-money gambling is offered. Credits cannot be purchased or redeemed for money. Use the demo account in the App Review sign-in fields. After the introduction, tap Sign in on Home and enter the email and password. Under Recent results, open the second settled Quest, then tap View real result to read the recorded outcome. For a new challenge, tap Start a Quest, describe the goal and review the rules before publishing a free invitation. A second player must accept from a separate session. Profile links to Help & Support and Settings. Settings includes the privacy policy and account deletion requests.",
+  "reviewNotes": "Summon World is for creating Quests with friends, submitting proof and reviewing an AI-assisted result. No real-money gambling is offered. Credits cannot be purchased or redeemed for money. Use the demo account in the App Review sign-in fields. On the Quest HQ home screen, tap Sign in and enter the email and password. Under Recent results, open the second settled Quest, then tap View real result to read the recorded outcome. For a new challenge, tap Start a Quest, describe the goal and review the rules before publishing a free invitation. A second player must accept from a separate session. Profile links to Help & Support and Settings. Settings includes the privacy policy and account deletion requests.",
   "demoAccount": {
     "status": "production-web-verified",
     "requiredAccess": "Two independent accounts can open the same private, settled Quests on the production website. Recheck the experience on the signed build and enter credentials only in the private App Review fields."
@@ -48,7 +51,7 @@
   "submission": {
     "status": "draft",
     "pendingChecks": [
-      "Confirm the app record, localized listing, categories, screenshots, rights, age rating, export compliance, availability and review contact in App Store Connect.",
+      "Confirm screenshots, content rights, age rating, export compliance and launch territories in App Store Connect.",
       "Review final privacy answers for the hosted app and third parties, including audio retention, location precision if enabled, linked identifiers, AI sharing and tracking. Publish the confirmed privacy answers in App Store Connect.",
       "Recheck the review account, Quest result, support inbox delivery, content filtering, report handling, user blocking and account deletion completion on the signed production build.",
       "Validate the signed build on an iPhone and verify its processing status in App Store Connect."

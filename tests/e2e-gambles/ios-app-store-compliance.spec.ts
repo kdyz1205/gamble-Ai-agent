@@ -68,17 +68,19 @@ test.describe("iOS App Store compliance artifacts", () => {
   test("keeps App Store Connect metadata aligned with the native shell", async () => {
     const metadata = JSON.parse(await readText("app-store/app-store-connect.json")) as {
       appName?: string;
+      appleId?: string;
       bundleId?: string;
       privacyPolicyUrl?: string;
       supportUrl?: string;
       reviewNotes?: string;
       moderation?: Record<string, unknown>;
       demoAccount?: Record<string, unknown>;
-      localizations: Record<string, { subtitle: string; description: string; keywords: string }>;
+      localizations: Record<string, { name: string; subtitle: string; description: string; keywords: string }>;
       submission?: { status: string; pendingChecks: string[] };
     };
 
     expect(metadata.appName).toBe("Summon World");
+    expect(metadata.appleId).toBe("6850142910");
     expect(metadata.bundleId).toBe("com.summonworld.app");
     expect(metadata.privacyPolicyUrl).toBe("https://summoner.world/privacy");
     expect(metadata.supportUrl).toBe("https://summoner.world/support");
@@ -99,6 +101,8 @@ test.describe("iOS App Store compliance artifacts", () => {
     });
     for (const language of ["en-US", "zh-Hans"]) {
       const listing = metadata.localizations[language];
+      expect(listing.name).toMatch(/^Summon World – .+/);
+      expect(listing.name.length).toBeLessThanOrEqual(30);
       expect(listing.subtitle.length).toBeGreaterThan(0);
       expect(listing.subtitle.length).toBeLessThanOrEqual(30);
       expect(listing.description.length).toBeGreaterThan(50);
