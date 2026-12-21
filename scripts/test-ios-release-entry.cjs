@@ -118,9 +118,11 @@ test("the signing job blocks upload retries even when a rerun reuses the archive
   assert.match(run(prepare,"--sign-prepared",1).stdout,/ios-upload\.sh --prepare/);
   assert.match(run(upload,"--sign-prepared",1,"2546.5.8").stdout,/--sign-prepared build=2546\.5\.8/);
   for (const [op,attempt] of [["--sign-prepared",2],["--sign-prepared",3],["--status",1],["",1],["--upload",1]]) {
-    const r=run(prepare,op,attempt);
-    assert.equal(r.status,1,r.stderr);
-    assert.doesNotMatch(r.stdout,/ios-upload\.sh/);
+    for (const step of [prepare,upload]) {
+      const r=run(step,op,attempt,op==="--status"?"":"2546.5.8");
+      assert.equal(r.status,1,JSON.stringify({step:step.name,op,attempt,stderr:r.stderr}));
+      assert.doesNotMatch(r.stdout,/ios-upload\.sh/);
+    }
   }
   for (const attempt of [1,2]) {
     const r=run(prepare,"--status",attempt,"2546.5.8");

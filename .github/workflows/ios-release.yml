@@ -250,10 +250,16 @@ jobs:
           set -euo pipefail
           # Re-running just this job can reuse first-attempt archive outputs.
           if [[ "$SUM_IOS_OPERATION" == --status ]]; then
-            : "${SUM_IOS_BUILD_NUMBER:?Status requires the original build number}"
+            if [[ -z "$SUM_IOS_BUILD_NUMBER" ]]; then
+              echo "::error::Status requires the original build number"
+              exit 1
+            fi
             exit 0
           fi
-          [[ "$SUM_IOS_OPERATION" == --sign-prepared ]]
+          if [[ "$SUM_IOS_OPERATION" != --sign-prepared ]]; then
+            echo "::error::Invalid iOS release operation"
+            exit 1
+          fi
           if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
             echo "::error::Upload reruns are blocked. Check the original build using summon-ios-$SUM_IOS_TARGET-status-<build>-$GITHUB_SHA."
             exit 1
@@ -280,7 +286,14 @@ jobs:
           : "${APP_STORE_CONNECT_KEY_ID:?Missing App Store Connect key ID}"
           : "${APP_STORE_CONNECT_ISSUER_ID:?Missing App Store Connect issuer}"
           : "${APPLE_TEAM_ID:?Missing Apple team}"
-          : "${SUM_IOS_BUILD_NUMBER:?Missing validated build number}"
+          if [[ -z "$SUM_IOS_BUILD_NUMBER" ]]; then
+            echo "::error::Missing validated build number"
+            exit 1
+          fi
+          if [[ "$SUM_IOS_OPERATION" != --status && ( "$SUM_IOS_OPERATION" != --sign-prepared || "$GITHUB_RUN_ATTEMPT" != 1 ) ]]; then
+            echo "::error::Refusing invalid or repeated iOS upload"
+            exit 1
+          fi
           bash scripts/ios-upload.sh "$SUM_IOS_OPERATION"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
